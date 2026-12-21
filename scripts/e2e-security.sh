@@ -19,6 +19,8 @@ for i in $(seq 1 30); do curl -s -o /dev/null $B/api/unit && break; sleep 1; don
 
 echo "== pagamento (InfinitePay simulada)"; npx tsx scripts/test-payment-e2e.ts 2>&1 | grep -E "^(ok|FAIL)|tudo ok|FALHA" | grep -v "^ok" | sed 's/^/   /'; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
 psql_ $DB 'update "StockItem" set quantity=500; delete from "Order"'
+echo "== checkout: opções de pagamento e ida direta ao pagamento (navegador)"
+docker run --rm --ipc=host --network host -v "$PWD":/work:ro -w /work -e BASE=$B mcr.microsoft.com/playwright:v1.60.0-noble npx tsx scripts/test-checkout-pagamento-ui.ts 2>&1 | grep -E "^(ok|FAIL)|tudo ok|FALHA" | sed 's/^/   /'; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
 psql_ $DB "update \"Unit\" set \"infinitepayHandle\"=null"
 
 echo "== vazamento no checkout"
@@ -148,6 +150,17 @@ ok "estoque: saldo somou 7" "$(psql_ $DB "select quantity from \"StockItem\" whe
 BIG=$(python3 -I -c "print('a'*600)")
 ok "checkout: observação gigante recusada (422)" "$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/checkout -H 'content-type: application/json' -H 'x-forwarded-for: 7.7.7.7' -d "{\"customer\":{\"name\":\"X Y\",\"phone\":\"17999990000\"},\"type\":\"PICKUP\",\"paymentMethod\":\"PIX\",\"notes\":\"$BIG\",\"items\":[{\"productId\":\"$PID2\",\"quantity\":1}]}")" 422
 ok "checkout: quantidade absurda recusada (422)" "$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/checkout -H 'content-type: application/json' -H 'x-forwarded-for: 7.7.7.8' -d "{\"customer\":{\"name\":\"X Y\",\"phone\":\"17999990000\"},\"type\":\"PICKUP\",\"paymentMethod\":\"PIX\",\"items\":[{\"productId\":\"$PID2\",\"quantity\":999999}]}")" 422
+
+echo "== entrega: zona calculada no servidor pelo endereço"
+npx tsx scripts/test-delivery-zone.ts 2>&1 | grep -E "^(ok|FAIL)|tudo ok|FALHA" | sed 's/^/   /'; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+ADDR_SP='"address":{"cep":"01001-000","street":"Praça da Sé","number":"1","neighborhood":"Centro","city":"São Paulo","state":"SP"}'
+ADDR_FORA='"address":{"cep":"13010-000","street":"Rua X","number":"1","neighborhood":"Centro","city":"Campinas","state":"SP"}'
+ok "taxa: endereço fora das zonas não tem entrega" "$(curl -s -X POST $B/api/entrega/taxa -H 'content-type: application/json' -H 'x-forwarded-for: 7.7.8.1' -d "${ADDR_FORA#\"address\":}" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["reason"], d["zone"])')" "out_of_range None"
+ok "taxa: endereço da zona devolve a zona sem custo do entregador" "$(curl -s -X POST $B/api/entrega/taxa -H 'content-type: application/json' -H 'x-forwarded-for: 7.7.8.1' -d "${ADDR_SP#\"address\":}" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["reason"], d["zone"]["fee"], "courierFee" in d["zone"])')" "ok 8 False"
+ok "checkout: entrega fora das zonas é recusada (antes saía com frete R$ 0)" "$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/checkout -H 'content-type: application/json' -H 'x-forwarded-for: 7.7.8.2' -d "{\"customer\":{\"name\":\"X Y\",\"phone\":\"17999990011\"},\"type\":\"DELIVERY\",$ADDR_FORA,\"paymentMethod\":\"CASH\",\"items\":[{\"productId\":\"$PID2\",\"quantity\":3}]}")" 422
+R=$(curl -s -X POST $B/api/checkout -H 'content-type: application/json' -H 'x-forwarded-for: 7.7.8.3' -d "{\"customer\":{\"name\":\"X Y\",\"phone\":\"17999990012\"},\"type\":\"DELIVERY\",$ADDR_SP,\"deliveryZoneId\":\"zona-forjada\",\"paymentMethod\":\"CASH\",\"items\":[{\"productId\":\"$PID2\",\"quantity\":3}]}")
+ok "checkout: zona enviada pelo navegador é ignorada; taxa vem da zona do endereço" "$(echo "$R" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["deliveryFee"] == (0 if d["subtotal"] >= 80 else 8))' 2>/dev/null || echo "$R")" "True"
+ok "checkout: endereço salvo com a zona calculada" "$(psql_ $DB "select z.name from \"CustomerAddress\" a join \"DeliveryZone\" z on z.id=a.\"deliveryZoneId\" join \"Customer\" c on c.id=a.\"customerId\" where c.phone='17999990012' limit 1")" "SP - Centro / Vila Mariana"
 # WhatsApp (n8n): Bearer obrigatório e comparado em tempo constante
 ok "whatsapp sem chave: 401" "$(curl -s -o /dev/null -w '%{http_code}' $B/api/whatsapp/cardapio)" 401
 ok "whatsapp chave errada: 401" "$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer chave-errada' $B/api/whatsapp/cardapio)" 401

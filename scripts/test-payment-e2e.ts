@@ -20,6 +20,10 @@ globalThis.fetch = (async (url: any, init: any) => {
   return new Response(JSON.stringify(json), { status: 200 });
 }) as any;
 
+// Página de retorno no servidor de teste (sem transaction_nsu ela só lê o pedido, não chama o gateway)
+const BASE = process.env.BASE ?? "http://localhost:3998";
+const retorno = async (id: string) => { const html = await (await realFetch(`${BASE}/pedido/retorno?order_nsu=${encodeURIComponent(id)}`)).text(); return { pay: html.includes("Pagar agora"), link: html.includes('href="https://checkout.infinitepay.io/fake/abc"'), paid: html.includes("Pagamento confirmado"), notFound: html.includes("Pedido não encontrado") }; };
+
 (async () => {
   const hq: any = await prisma.unit.findFirst({ where: { type: "HQ" } });
   const prod: any = await prisma.product.findFirst({ where: { unitId: hq.id, active: true, kind: "SIMPLE", stockItem: { quantity: { gt: 40 } } }, include: { stockItem: true } });
@@ -53,6 +57,7 @@ globalThis.fetch = (async (url: any, init: any) => {
   // 3. webhook falso (não pago na InfinitePay)
   checkReply = { success: true, paid: false };
   t("webhook falso: NOT_PAID", await confirm(), "NOT_PAID");
+  t("retorno sem pagar: mostra Pagar agora com o link do pedido", await retorno(order.id), { pay: true, link: true, paid: false, notFound: false });
   t("webhook falso: pedido segue PENDING", (await prisma.order.findUnique({ where: { id: order.id } }) as any).status, "PENDING");
 
   // 4. pago a menos
@@ -65,6 +70,8 @@ globalThis.fetch = (async (url: any, init: any) => {
   const after: any = await prisma.order.findUnique({ where: { id: order.id }, include: { payment: true } });
   t("pedido CONFIRMED", after.status, "CONFIRMED");
   t("payment PAID", after.payment.status, "PAID");
+  t("retorno pago: sem Pagar agora", await retorno(order.id), { pay: false, link: false, paid: true, notFound: false });
+  t("retorno de pedido inexistente: sem Pagar agora", await retorno("naoexiste"), { pay: false, link: false, paid: false, notFound: true });
   t("gateway guarda transação verificada", after.payment.gatewayId, "tx1");
   t("payment_check usou o handle da unidade e o order_nsu", calls.filter((c) => c.path === "/payment_check").at(-1)!.body, { handle: "banguelas", order_nsu: order.id, transaction_nsu: "tx1", slug: "abc" });
 
@@ -83,6 +90,7 @@ globalThis.fetch = (async (url: any, init: any) => {
   await prisma.order.update({ where: { id: o2.id }, data: { status: "CANCELLED" } });
   checkReply = { success: true, paid: true, amount: Math.round(o2.total * 100), paid_amount: Math.round(o2.total * 100) };
   t("cancelado: ORDER_CANCELLED e não confirma", await confirm(o2.id, "tx2"), "ORDER_CANCELLED");
+  t("retorno cancelado: sem Pagar agora", (await retorno(o2.id)).pay, false);
   t("cancelado: link não é gerado de novo", await issuePaymentLink(o2.id, hq.id).then(() => "ok", (e) => e.message), "Pedido cancelado");
 
   // 9. pedido pago não gera novo link
@@ -91,6 +99,7 @@ globalThis.fetch = (async (url: any, init: any) => {
   // 10. gateway fora do ar: pedido existe, link falha, cliente é avisado
   globalThis.fetch = (async (url: any, init: any) => String(url).startsWith("https://api.checkout") ? new Response("boom", { status: 500 }) : realFetch(url, init)) as any;
   const o3: any = await mk("ONLINE_PIX");
+  t("retorno sem link: sem Pagar agora", (await retorno(o3.id)).pay, false);
   t("gateway 500: pedido criado sem link", [!!o3.id, o3.paymentLinkUrl ?? null, o3.paymentLinkFailed], [true, null, true]);
 
   await prisma.unit.delete({ where: { id: outra.id } });

@@ -72,7 +72,7 @@ Auditoria completa em **`docs/seguranca.md`** (achados, medidas, pendências, ru
 - **Dinheiro só com prova do gateway** (ver "Gateway de Pagamento").
 - **Nunca monte URL absoluta/redirecionamento com `req.url` ou `req.nextUrl.origin`**: com o servidor ouvindo em `0.0.0.0` (Docker/Coolify) o Next devolve `localhost:<porta>` ignorando o Host. Use `publicOrigin(req.headers, …)` (`lib/google-login.ts`), que só aceita o `AUTH_HOST`/subdomínios de `BASE_DOMAIN`. Redirecionamento relativo (`redirect("/x")`, `Location: /x`) é seguro. Teste: `scripts/test-google-login.ts` e a seção "login Google atrás do proxy" do e2e.
 - **Cabeçalhos/CSP** ficam em `next.config.ts`. O único recurso externo do front é o Google Fonts; novo domínio externo exige ajustar a CSP.
-- **Testes**: `npx next build && bash scripts/e2e-security.sh` (banco descartável + servidor + Chromium/Firefox em container Playwright) deve terminar com `TUDO OK` antes de publicar mudança de auth, checkout, pagamento, upload ou cabeçalhos. Scripts unitários: `scripts/test-{sanitize,upload-url,rate-limit,infinitepay,password,combo,awards,order-messages}.ts`.
+- **Testes**: `npx next build && bash scripts/e2e-security.sh` (banco descartável + servidor + Chromium/Firefox em container Playwright) deve terminar com `TUDO OK` antes de publicar mudança de auth, checkout, pagamento, upload ou cabeçalhos. Teste de navegador do checkout: `scripts/test-checkout-pagamento-ui.ts` (dentro do e2e). Zona de entrega: `scripts/test-delivery-zone.ts` (no e2e). Scripts unitários: `scripts/test-{sanitize,upload-url,rate-limit,infinitepay,password,combo,awards,order-messages}.ts`.
 
 ---
 
@@ -238,7 +238,7 @@ Auditoria de segurança do sistema e integração da InfinitePay. Detalhes: **`d
 - **"Sessão inválida" ao completar o cadastro Google** (`6ee3147`): `api/minha-conta/google/completar` lia o cookie `next-auth.session-token`, mas com `NEXTAUTH_URL` https o next-auth grava `__Secure-next-auth.session-token`. O nome agora segue a regra do next-auth (`COOKIE_DOMAIN` ou `NEXTAUTH_URL` https). `getToken` lê `req.cookies` (objeto), não o cabeçalho: passar um `Request` devolve `undefined`.
 - **Checkout** (`93ef8bb`): botões selecionados (Delivery/Retirada/pagamento) em laranja sólido com anel e ✓; endereço salvo sem zona reconfere o CEP e mostra "Sem entrega para este endereço".
 - **Pagamento: erros vistos em produção** (detalhes em `docs/pagamentos-infinitepay.md`): `404 external_checkout_not_enabled` (ligar o *Checkout externo* no app da InfinitePay) e `422 Total price must be greater than 1` (total do pedido abaixo de ~R$ 1,00, ex.: cupom de 99% em teste). A página da InfinitePay **não pode ser embutida em iframe** (`X-Frame-Options: SAMEORIGIN`, `frame-ancestors` só deles): o cliente é redirecionado.
-- **Pendente novo**: o servidor aceita delivery sem zona (taxa R$ 0) quando o endereço é digitado — cadastrar as zonas reais (hoje só a zona de teste de São Paulo) e decidir se `api/checkout` passa a exigir zona; avisar no checkout quando o pagamento online ficar abaixo de R$ 1,00; pedidos de teste #1–#3 (cupom TESTE99) ainda abertos.
+- **Pendente novo**: ~~o servidor aceita delivery sem zona~~ (resolvido em 2026-12-21: zonas reais por raio cadastradas e `api/checkout` exige zona, ver "Taxa de Entrega por Distância"); avisar no checkout quando o pagamento online ficar abaixo de R$ 1,00; pedidos de teste #1–#3 (cupom TESTE99) ainda abertos.
 
 ---
 
@@ -282,7 +282,7 @@ A loja continua **operando no Goomer** (aceitar, despachar); o ERP só **acompan
 
 ---
 
-## Mensagem automática no WhatsApp por pedido (2026-11-19)
+## Mensagem automática no WhatsApp por pedido (em produção desde 2026-11-19, commit `fa80159`)
 
 Ao entrar um pedido, o cliente recebe uma mensagem pelo número da Banguelas na Evolution API (`src/lib/order-messages.ts`). Configuração em **Admin → Configurações → Mensagem automática no WhatsApp** (só admin da matriz; `AutoMessageConfig` por unidade, nasce **desligada** com os textos da campanha "Natal que Acolhe").
 
@@ -291,6 +291,7 @@ Ao entrar um pedido, o cliente recebe uma mensagem pelo número da Banguelas na 
 - **Fica de fora**: franquias, `historico`, reposição/revenda (`priceTier ≠ RETAIL`), cliente não varejo, cancelado, pedido com mais de 6 h, telefone inválido. **Não respeita `notifWhatsapp`** (decisão do dono: quem comprou recebe).
 - **Uma por pedido**: `Order.autoMsgAt` reivindicado atomicamente; `Order.autoMsgStatus` = `SENT` ou `FAILED: <motivo>` (2 tentativas). A tela mostra os últimos envios e tem botão de teste (10/10 min).
 - **Variáveis**: `EVOLUTION_API_URL` (`https://api.mynano.com.br`), `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE`. Sem elas nada é enviado (a tela avisa).
+- **Deploy 2026-11-19**: backup `/root/backups/pre-deploy-20261119-2147.dump` (restauração conferida). Instância `Banguelas` conectada (`GET /instance/connectionState/Banguelas` ⇒ `open`, consulta só leitura que serve para validar a chave). **Pendente**: o dono testar as duas mensagens pelo botão de teste e clicar em "Salvar e ligar" (está desligada); depois acompanhar "Últimos envios". As respostas dos clientes ("é só responder aqui") chegam no WhatsApp da loja: confirmar que nenhum bot do n8n responde automaticamente nesse número.
 - Testes: `npx tsx scripts/test-order-messages.ts`. Colunas novas (`Order.autoMsgAt/autoMsgStatus`, tabela `AutoMessageConfig`) são aditivas: o `db push` do deploy aplica sem perda.
 
 ---
@@ -316,7 +317,7 @@ Ao entrar um pedido, o cliente recebe uma mensagem pelo número da Banguelas na 
 | Ambiente de teste local | container `erp-dev-db` (porta 5433, usuário `postgres`, senha `dev`), bancos `erp_dev`, `erp_demo` (demo) e `erp_prodcopy` (cópia do ensaio da migração; pode apagar). Só local |
 
 **Variáveis de ambiente do app em produção (Coolify → ERP Banguelas → Environment Variables)**, todas *runtime* (sem *buildtime*, exceto as três `NEXTAUTH_*`/`NIXPACKS_*` que já existiam):
-`DATABASE_URL`, `NEXTAUTH_URL` (`https://cardapio.banguelas.com.br`), `NEXTAUTH_SECRET`, `BASE_DOMAIN` (`banguelas.com.br`), `AUTH_HOST` (`cardapio.banguelas.com.br`), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `WHATSAPP_API_KEY`, `PRINT_AGENT_SECRET`, `NIXPACKS_NODE_VERSION` (sem efeito com Dockerfile). Opcionais: `TRUSTED_PROXY_HOPS` (nº de proxies confiáveis à frente do app, padrão 1), `INFINITEPAY_HANDLE` (tag padrão só da matriz; o normal é cadastrar a tag da unidade no painel). Variável nova só vale depois de novo deploy. O Coolify cria cópias "preview" de cada variável (não usadas). **Ainda não definidas**: `COOKIE_DOMAIN` (`.banguelas.com.br`, só quando houver franquias com sessão compartilhada), `INFINITEPAY_HANDLE`, `WAREHOUSE_LAT/LNG`, `NFSE_CERT_*` (conferir se o app de produção já as tinha antes de mexer).
+`DATABASE_URL`, `NEXTAUTH_URL` (`https://cardapio.banguelas.com.br`), `NEXTAUTH_SECRET`, `BASE_DOMAIN` (`banguelas.com.br`), `AUTH_HOST` (`cardapio.banguelas.com.br`), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `WHATSAPP_API_KEY`, `PRINT_AGENT_SECRET`, `GOOMER_OD_*` (ver "Goomer em tempo real"), `EVOLUTION_API_URL`/`EVOLUTION_INSTANCE`/`EVOLUTION_API_KEY` (mensagem automática), `NIXPACKS_NODE_VERSION` (sem efeito com Dockerfile). **Entrega (2026-12-21)**: `GOOGLE_MAPS_API_KEY` (Geocoding API; sem ela usa o OpenStreetMap) e, opcional, `WAREHOUSE_LAT/LNG` (padrão = loja da Rua Boa Vista). Opcionais: `TRUSTED_PROXY_HOPS` (nº de proxies confiáveis à frente do app, padrão 1), `INFINITEPAY_HANDLE` (tag padrão só da matriz; o normal é cadastrar a tag da unidade no painel). Variável nova só vale depois de novo deploy. O Coolify cria cópias "preview" de cada variável (não usadas). **Gotcha**: na tela do Coolify é fácil preencher a cópia *Preview* em vez da de produção (aconteceu com `EVOLUTION_API_KEY` em 2026-11-19); conferir pela API (`GET /applications/<uuid>/envs`, `is_preview: false`) antes do deploy. **Ainda não definidas**: `COOKIE_DOMAIN` (`.banguelas.com.br`, só quando houver franquias com sessão compartilhada), `INFINITEPAY_HANDLE`, `WAREHOUSE_LAT/LNG`, `NFSE_CERT_*` (conferir se o app de produção já as tinha antes de mexer).
 
 **Usuários do painel (produção)**
 | Usuário | Perfil | Unidade | Observação |
@@ -604,9 +605,9 @@ public/
 
 1. **Passo cliente**: exibe banner verde "Logado como [Nome]", pré-preenche nome/email/telefone (telefone readonly).
 2. **Passo endereço**: busca `GET /api/minha-conta/enderecos`, exibe cards de endereços salvos com taxa de entrega. Botão dashed "Usar outro endereço" permite digitar manualmente.
-3. **Passo pagamento**: "Pague agora" (ONLINE_PIX, ONLINE_CREDIT → InfinitePay) **só aparece se a unidade tem InfiniteTag** (`/api/unit` → `onlinePayment`); "Pague na entrega" (PIX, Cartão, Dinheiro) sempre.
-4. **Criação do pedido**: ao selecionar endereço salvo, usa o `id` do endereço diretamente. Se pagamento online → link InfinitePay gerado e exibido na tela de sucesso com botão "Pagar agora →".
-5. **Passo sucesso**: se pagamento online, exibe o link; se o link falhou (`paymentLinkFailed`), avisa que a equipe enviará o link; caso contrário, exibe o status do pedido.
+3. **Passo pagamento**: "Pague agora" (ONLINE_PIX, ONLINE_CREDIT → InfinitePay) **só aparece se a unidade tem InfiniteTag** (`/api/unit` → `onlinePayment`); "Pague na entrega" (Cartão na entrega, Dinheiro) sempre. PIX e débito na entrega saíram do cardápio em 2026-12-21 (o servidor ainda aceita, para pedido manual, bot e Goomer).
+4. **Criação do pedido**: ao selecionar endereço salvo, usa o `id` do endereço diretamente. Se pagamento online → link InfinitePay gerado e o cliente é **levado direto à página de pagamento** (mesma aba, `location.assign`; desde 2026-12-21 — antes havia só um botão "Pagar agora" que muitos não viam). Antes de sair, a URL atual vira `/pedido/retorno?order_nsu=<id>` (`history.replaceState`): quem volta sem pagar cai na página de retorno, que mostra **"Pagar agora"** com o mesmo link (só se o pedido não está pago/cancelado e tem link https).
+5. **Passo sucesso**: se pagamento online, mostra "Levando você para o pagamento…" com o botão de reserva; se o link falhou (`paymentLinkFailed`), avisa que a equipe enviará o link; caso contrário, exibe o status do pedido.
 
 A resposta de `POST /api/checkout` é montada campo a campo (nunca devolve o cliente inteiro). Rate limit: 20 pedidos / 10 min por IP.
 
@@ -624,13 +625,15 @@ Documentação completa: **`docs/pagamentos-infinitepay.md`**. Resumo:
 
 ---
 
-## Taxa de Entrega por Distância (Haversine)
+## Taxa de Entrega por Distância (reformulada em 2026-12-21)
 
-- Zonas configuradas com `maxRadiusKm` são matchadas por distância real (crow-fly × 1.3)
-- Warehouse: `WAREHOUSE_LAT`/`WAREHOUSE_LNG` no `.env` — **verificar coordenadas no Google Maps**
-- Geocodificação do CEP do cliente via **Nominatim** (OSM, gratuito, sem chave): cache em memória por CEP
-- `/api/cep` tenta primeiro zonas por distância, fallback para matching por bairro/cidade (legado)
-- Admin `/admin/zonas`: campo "Raio máximo (km)" — se preenchido, zona funciona por distância; se vazio, usa bairros/cidades
+- **Fonte única**: `src/lib/delivery-zone.ts` → `quoteZone(unitId, endereço)`. Usada por `POST /api/entrega/taxa` (checkout, endereço completo com número), `GET /api/cep` (prévia sem número) e **`POST /api/checkout`, que recalcula a zona no servidor e ignora o `deliveryZoneId` do navegador**. Entrega sem zona é **recusada (422)** com a mensagem "Não conseguimos calcular a entrega… / Ainda não entregamos…" (antes passava com frete R$ 0: pedidos #7, #9, #10 de 21/12).
+- **Localização** (`geocodeAddress`): Google Geocoding (`GOOGLE_MAPS_API_KEY`; aceita só resultado na mesma cidade e com precisão de rua/imóvel/CEP) → OpenStreetMap pela rua → OpenStreetMap pelo CEP. Sem a chave, vai direto ao OSM, que não acha várias ruas (ex.: Alpes do Norte). Cache: acerto 24 h, falha 10 min. User-Agent do Nominatim: `BanguelasERP/1.0` (contato opcional em `NOMINATIM_CONTACT`).
+- **Distância**: linha reta × 1,3 (`haversine.ts`) a partir da loja: `WAREHOUSE_LAT/LNG`, padrão = Rua Boa Vista, 1142 (-20.8088856, -49.3846991). O padrão antigo ficava 1,5 km longe da loja. Franquias usam o mesmo ponto (falta ponto por unidade, se alguma usar raio).
+- **Zonas**: com `maxRadiusKm` → a menor que cobre a distância; sem raio (legado) → cidade, ou bairro só se a zona não tiver cidades. Se a unidade usa raio e o endereço não foi localizado, **não** cai no legado. `freeAbove` da zona vale na cobrança e na tela.
+- **Carrinho** não mostra taxa ("calculada no checkout"): até 2026-12-21 havia R$ 7,90 e "frete grátis acima de R$ 80" fixos no código (`MenuClient`), que não existiam no painel.
+- Pedido manual (admin) e bot do WhatsApp continuam escolhendo a zona informada (equipe / n8n com chave).
+- Testes: `scripts/test-delivery-zone.ts` (Google/OSM simulados) e as checagens "entrega:" do e2e.
 
 ---
 

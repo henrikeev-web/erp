@@ -18,15 +18,19 @@ export default async function RetornoPagamento({ searchParams }: { searchParams:
 
   let state: "paid" | "pending" | "unknown" = "unknown";
   let number: number | null = null;
+  let payUrl: string | null = null;
 
   if (unit && orderId && orderId.length <= 64) {
     const result = transactionNsu && slug && transactionNsu.length <= 128 && slug.length <= 128
       ? await confirmOnlinePayment({ orderId, unitId: unit.id, transactionNsu, slug })
       : null;
-    const order = await prisma.order.findFirst({ where: { id: orderId, unitId: unit.id }, select: { number: true, payment: { select: { status: true } } } });
+    const order = await prisma.order.findFirst({ where: { id: orderId, unitId: unit.id }, select: { number: true, status: true, paymentLinkUrl: true, payment: { select: { status: true } } } });
     if (order) {
       number = order.number;
       state = result === "PAID" || result === "ALREADY_PAID" || order.payment?.status === "PAID" ? "paid" : "pending";
+      // Cliente que voltou sem pagar: oferece o mesmo link de novo (o id do pedido não é adivinhável e o link só paga a loja).
+      if (state === "pending" && order.status !== "CANCELLED" && order.payment?.status !== "CANCELLED"
+        && typeof order.paymentLinkUrl === "string" && order.paymentLinkUrl.startsWith("https://")) payUrl = order.paymentLinkUrl;
     }
   }
 
@@ -45,6 +49,10 @@ export default async function RetornoPagamento({ searchParams }: { searchParams:
           <div style={{ fontSize: 56 }}>⏳</div>
           <h1 style={{ fontSize: 22, fontWeight: 700, margin: "12px 0 6px" }}>Aguardando confirmação</h1>
           <p>Pedido <strong>#{number}</strong>. Ainda não recebemos a confirmação do pagamento. Se você acabou de pagar, ela costuma chegar em instantes.</p>
+          {payUrl && (<>
+            <p style={{ marginTop: 14 }}>Ainda não pagou? Finalize agora com PIX ou cartão:</p>
+            <div><a href={payUrl} rel="noopener noreferrer" style={{ ...btn, marginTop: 10, fontSize: 17, padding: "14px 32px" }}>Pagar agora →</a></div>
+          </>)}
           <a href={`?order_nsu=${encodeURIComponent(orderId ?? "")}&transaction_nsu=${encodeURIComponent(transactionNsu ?? "")}&slug=${encodeURIComponent(slug ?? "")}`} style={btn}>Verificar novamente</a>
         </>)}
         {state === "unknown" && (<>

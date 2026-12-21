@@ -193,9 +193,6 @@ export default function MenuClient({ brand, bannerSlides, categories, products, 
   const count = itemCount();
   const sub = subtotal();
 
-  const FREE_FROM = 80;
-  const deliveryFee = sub >= FREE_FROM ? 0 : 7.9;
-  const showFreeHint = sub > 0 && sub < FREE_FROM;
 
   return (
     <>
@@ -610,9 +607,6 @@ export default function MenuClient({ brand, bannerSlides, categories, products, 
           open={cartOpen}
           onClose={() => setCartOpen(false)}
           onCheckout={() => { setCartOpen(false); setCheckoutOpen(true); }}
-          freeFrom={FREE_FROM}
-          deliveryFee={deliveryFee}
-          showFreeHint={showFreeHint}
         />
         {builder && builder.combo && (
           <ComboBuilder

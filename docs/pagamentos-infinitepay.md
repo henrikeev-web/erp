@@ -13,7 +13,7 @@ Checkout Integrado da InfinitePay ([documentação oficial](https://www.infinite
 
 1. `createOrder()` (`lib/order-service.ts`) cria o pedido (`Payment.status = PROCESSING`) e chama `issuePaymentLink()` (`lib/payment-link.ts`).
 2. O link é criado em `POST https://api.checkout.infinitepay.io/links` com `handle` da unidade, `order_nsu = Order.id`, itens em centavos, `redirect_url` e `webhook_url`. A soma dos itens **tem que fechar com o total** (frete incluso): sem desconto vai uma linha por item + "Taxa de entrega"; com desconto, um item único com o total exato (`buildCheckoutItems`).
-3. O cliente paga na página da InfinitePay e volta para `/pedido/retorno?order_nsu&transaction_nsu&slug&…`.
+3. Ao confirmar o pedido o cliente é **levado direto** à página da InfinitePay (mesma aba; desde 2026-12-21). Paga e volta para `/pedido/retorno?order_nsu&transaction_nsu&slug&…`. Se voltar sem pagar (botão Voltar do navegador), cai em `/pedido/retorno?order_nsu=<id>`, que mostra "Pagar agora" com o mesmo link enquanto o pedido não estiver pago nem cancelado.
 4. A confirmação acontece por **dois caminhos, ambos via `confirmOnlinePayment()`** (`lib/payment-confirm.ts`):
    - webhook `POST /api/pagamentos/webhook` (domínio principal, para todas as unidades);
    - página de retorno `/pedido/retorno` (confere no mesmo instante, sem esperar o webhook).

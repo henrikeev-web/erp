@@ -37,6 +37,7 @@ interface AddressData {
   state: string;
   deliveryZoneId?: string;
   deliveryFee?: number;
+  freeAbove?: number | null;
   zoneName?: string;
 }
 
@@ -57,9 +58,7 @@ interface SavedAddress {
 const PAYMENT_METHODS = [
   { value: "ONLINE_PIX", label: "PIX Online", icon: "💸", online: true },
   { value: "ONLINE_CREDIT", label: "Cartão Online", icon: "💳", online: true },
-  { value: "PIX", label: "PIX na entrega", icon: "📱", online: false },
   { value: "CREDIT_CARD", label: "Cartão na entrega", icon: "💳", online: false },
-  { value: "DEBIT_CARD", label: "Débito na entrega", icon: "💳", online: false },
   { value: "CASH", label: "Dinheiro", icon: "💵", online: false },
 ];
 
@@ -78,7 +77,7 @@ export default function CheckoutModal({ open, onClose, isReseller = false }: Che
     neighborhood: "", city: "", state: "SP",
   });
   const [orderType, setOrderType] = useState<"DELIVERY" | "PICKUP">("DELIVERY");
-  const [paymentMethod, setPaymentMethod] = useState("PIX");
+  const [paymentMethod, setPaymentMethod] = useState("CREDIT_CARD"); // PIX/débito na entrega saíram do cardápio (2026-12-21); continuam no pedido manual
   const [onlinePayment, setOnlinePayment] = useState(false); // a unidade tem InfiniteTag? Sem ela não há "pague agora"
   const [paymentLinkFailed, setPaymentLinkFailed] = useState(false);
   const [changeAmount, setChangeAmount] = useState("");
@@ -92,7 +91,9 @@ export default function CheckoutModal({ open, onClose, isReseller = false }: Che
   const [selectedSavedAddressId, setSelectedSavedAddressId] = useState<string | "new" | null>(null);
   const [loadingAddresses, setLoadingAddresses] = useState(false);
 
-  const deliveryFee = address.deliveryFee ?? 0;
+  const [quoting, setQuoting] = useState(false); // calculando a taxa do endereço
+  // Taxa da zona do endereço (calculada no servidor por /api/entrega/taxa); "grátis acima de" vem da zona, se houver
+  const deliveryFee = address.freeAbove && subtotal() >= address.freeAbove ? 0 : (address.deliveryFee ?? 0);
   const finalTotal = total(orderType === "DELIVERY" ? deliveryFee : 0);
 
   useEffect(() => {
@@ -126,14 +127,7 @@ export default function CheckoutModal({ open, onClose, isReseller = false }: Che
 
   function selectSavedAddress(addr: SavedAddress) {
     setSelectedSavedAddressId(addr.id);
-    if (!addr.deliveryZone) {
-      // Endereço salvo sem zona: confere de novo pelo CEP (a zona pode ter sido cadastrada depois)
-      axios.get(`/api/cep?cep=${addr.cep}`).then(({ data }) => {
-        if (!data.deliveryZone) return;
-        setAddress((prev) => (prev.cep === addr.cep ? { ...prev, deliveryZoneId: data.deliveryZone.id, deliveryFee: data.deliveryZone.fee ?? 0, zoneName: data.deliveryZone.name } : prev));
-      }).catch(() => {});
-    }
-    setAddress({
+    const a = {
       cep: addr.cep,
       street: addr.street,
       number: addr.number,
@@ -141,10 +135,29 @@ export default function CheckoutModal({ open, onClose, isReseller = false }: Che
       neighborhood: addr.neighborhood,
       city: addr.city,
       state: addr.state,
-      deliveryZoneId: addr.deliveryZone?.id,
-      deliveryFee: addr.deliveryZone?.fee ?? 0,
-      zoneName: addr.deliveryZone?.name,
-    });
+    };
+    setAddress(a);
+    quoteAddress(a).catch(() => {}); // mostra a taxa já ao escolher (a zona salva pode estar desatualizada)
+  }
+
+  /** Pergunta ao servidor a zona/taxa do endereço completo. Devolve false (com a mensagem) se não houver entrega. */
+  async function quoteAddress(a: Pick<AddressData, "cep" | "street" | "number" | "neighborhood" | "city" | "state">): Promise<boolean> {
+    setQuoting(true);
+    try {
+      const { data } = await axios.post("/api/entrega/taxa", { cep: a.cep, street: a.street, number: a.number, neighborhood: a.neighborhood, city: a.city, state: a.state || "SP" });
+      const z = data.zone;
+      setAddress((prev) => (prev.cep === a.cep && prev.street === a.street && prev.number === a.number
+        ? { ...prev, deliveryZoneId: z?.id, deliveryFee: z?.fee ?? 0, freeAbove: z?.freeAbove ?? null, zoneName: z?.name }
+        : prev));
+      if (!z) { setError(data.message || "Ainda não entregamos neste endereço. Escolha Retirada ou fale com a gente pelo WhatsApp."); return false; }
+      setError("");
+      return true;
+    } catch {
+      setError("Não conseguimos calcular a entrega agora. Tente de novo em instantes ou escolha Retirada.");
+      return false;
+    } finally {
+      setQuoting(false);
+    }
   }
 
   async function lookupCep() {
@@ -159,9 +172,8 @@ export default function CheckoutModal({ open, onClose, isReseller = false }: Che
         neighborhood: data.neighborhood || prev.neighborhood,
         city: data.city || prev.city,
         state: data.state || prev.state,
-        deliveryZoneId: data.deliveryZone?.id,
-        deliveryFee: data.deliveryZone?.fee ?? 0,
-        zoneName: data.deliveryZone?.name,
+        // a taxa só vale com o número: calculada ao continuar (/api/entrega/taxa)
+        deliveryZoneId: undefined, deliveryFee: undefined, freeAbove: null, zoneName: undefined,
       }));
     } catch {
       setError("CEP não encontrado. Verifique a área de entrega.");
@@ -222,6 +234,12 @@ export default function CheckoutModal({ open, onClose, isReseller = false }: Che
       setPaymentLinkFailed(!!order.paymentLinkFailed);
       setStep("success");
       clear();
+      // Pagamento online: leva o cliente direto à página da InfinitePay (não dá para embutir: X-Frame-Options).
+      // Antes, troca a URL atual pela página de retorno do pedido: se ele voltar sem pagar, cai lá com o botão "Pagar agora".
+      if (order.paymentLinkUrl && /^https:\/\//.test(order.paymentLinkUrl)) {
+        try { window.history.replaceState(null, "", `/pedido/retorno?order_nsu=${encodeURIComponent(order.id)}`); } catch {}
+        window.location.assign(order.paymentLinkUrl);
+      }
     } catch (err) {
       console.error(err);
       // Mensagens do servidor (estoque, cupom, zona…) são pensadas para o cliente
@@ -386,13 +404,13 @@ export default function CheckoutModal({ open, onClose, isReseller = false }: Che
                           <p style={{ margin: "2px 0 0", fontSize: 12, color: "#78716c" }}>
                             {addr.street}, {addr.number} — {addr.neighborhood}
                           </p>
-                          {addr.deliveryZone || (selected && address.deliveryZoneId) ? (
-                            <p style={{ margin: "2px 0 0", fontSize: 11, color: "#22c55e" }}>
-                              ✓ Taxa: {formatCurrency(addr.deliveryZone ? addr.deliveryZone.fee : deliveryFee)}
-                            </p>
+                          {selected && (quoting ? (
+                            <p style={{ margin: "2px 0 0", fontSize: 11, color: "#a8a29e" }}>Calculando a entrega…</p>
+                          ) : address.deliveryZoneId ? (
+                            <p style={{ margin: "2px 0 0", fontSize: 11, color: "#22c55e" }}>✓ Taxa: {formatCurrency(deliveryFee)}</p>
                           ) : (
                             <p style={{ margin: "2px 0 0", fontSize: 11, color: "#dc2626" }}>Sem entrega para este endereço</p>
-                          )}
+                          ))}
                         </div>
                       </button>
                     );
@@ -629,11 +647,10 @@ export default function CheckoutModal({ open, onClose, isReseller = false }: Che
               </div>
               {paymentLinkUrl ? (
                 <div style={{ width: "100%", background: "#fff7ed", border: "2px solid #F26C21", borderRadius: 16, padding: 16, textAlign: "center" }}>
-                  <p style={{ fontWeight: 700, fontSize: 15, color: "#4A3526", marginBottom: 8 }}>💳 Finalize o pagamento</p>
-                  <p style={{ fontSize: 13, color: "#78716c", marginBottom: 14 }}>Clique no botão abaixo para pagar com PIX ou cartão:</p>
+                  <p style={{ fontWeight: 700, fontSize: 15, color: "#4A3526", marginBottom: 8 }}><Loader2 className="w-4 h-4 animate-spin inline mr-1" />Levando você para o pagamento…</p>
+                  <p style={{ fontSize: 13, color: "#78716c", marginBottom: 14 }}>Se a página de pagamento não abrir sozinha, toque no botão abaixo:</p>
                   <a
                     href={paymentLinkUrl}
-                    target="_blank"
                     rel="noopener noreferrer"
                     style={{ display: "inline-block", background: "#F26C21", color: "#fff", borderRadius: 12, padding: "12px 24px", fontFamily: "'Baloo 2',sans-serif", fontWeight: 700, fontSize: 15, textDecoration: "none", boxShadow: "0 4px 0 #C9530C" }}
                   >
@@ -683,30 +700,28 @@ export default function CheckoutModal({ open, onClose, isReseller = false }: Che
               </Button>
             )}
             <button
-              onClick={() => {
+              onClick={async () => {
                 setError("");
                 if (step === "customer") {
                   if (!customer.name.trim() || !customer.phone.trim()) { setError("Nome e telefone são obrigatórios"); return; }
                   setStep(orderType === "DELIVERY" ? "address" : "payment");
                 } else if (step === "address") {
-                  if (!showManualAddressForm && selectedSavedAddressId && selectedSavedAddressId !== "new") {
-                    // Saved address selected — validate zone
-                    if (!address.deliveryZoneId) { setError("Ainda não entregamos neste endereço. Escolha outro endereço ou a opção Retirada."); return; }
-                    setStep("payment");
-                  } else {
-                    if (!address.street || !address.number || !address.neighborhood) { setError("Preencha o endereço completo"); return; }
-                    setStep("payment");
+                  const usingSavedAddr = !showManualAddressForm && selectedSavedAddressId && selectedSavedAddressId !== "new";
+                  if (!usingSavedAddr && (address.cep.replace(/\D/g, "").length !== 8 || !address.street || !address.number || !address.neighborhood || !address.city)) {
+                    setError("Preencha o endereço completo"); return;
                   }
+                  // Taxa pelo endereço completo (com número). Sem zona = sem entrega: não segue (antes seguia com frete R$ 0).
+                  if (await quoteAddress(address)) setStep("payment");
                 } else if (step === "payment") {
                   setStep("confirm");
                 } else if (step === "confirm") {
                   submitOrder();
                 }
               }}
-              disabled={loading}
+              disabled={loading || quoting}
               style={{ flex: 1, height: 50, background: "#F26C21", color: "#fff", border: "none", borderRadius: 14, fontFamily: "'Baloo 2',sans-serif", fontWeight: 700, fontSize: 16, cursor: loading ? "not-allowed" : "pointer", boxShadow: "0 5px 0 #C9530C", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, opacity: loading ? .7 : 1 }}
             >
-              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+              {(loading || quoting) && <Loader2 className="w-4 h-4 animate-spin" />}
               {step === "confirm" ? "Confirmar pedido" : "Continuar"}
             </button>
           </div>

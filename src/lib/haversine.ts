@@ -12,5 +12,7 @@ export function haversineDistance(lat1: number, lon1: number, lat2: number, lon2
   return crowFly * ROAD_FACTOR;
 }
 
-export const WAREHOUSE_LAT = parseFloat(process.env.WAREHOUSE_LAT ?? "-20.8189");
-export const WAREHOUSE_LNG = parseFloat(process.env.WAREHOUSE_LNG ?? "-49.3750");
+// Loja da matriz: Rua Boa Vista, 1142 - Boa Vista, São José do Rio Preto (CEP 15025-010), conferido em 2026-12-21.
+// O padrão antigo (-20.8189, -49.3750) ficava 1,5 km longe da loja. Em produção, WAREHOUSE_LAT/LNG sobrescrevem.
+export const WAREHOUSE_LAT = parseFloat(process.env.WAREHOUSE_LAT || "-20.8088856");
+export const WAREHOUSE_LNG = parseFloat(process.env.WAREHOUSE_LNG || "-49.3846991");

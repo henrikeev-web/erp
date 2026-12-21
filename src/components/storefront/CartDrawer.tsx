@@ -7,9 +7,6 @@ interface CartDrawerProps {
   open: boolean;
   onClose: () => void;
   onCheckout: () => void;
-  freeFrom: number;
-  deliveryFee: number;
-  showFreeHint: boolean;
 }
 
 function MascoteEmpty() {
@@ -24,14 +21,13 @@ function MascoteEmpty() {
   );
 }
 
-export default function CartDrawer({ open, onClose, onCheckout, freeFrom, deliveryFee, showFreeHint }: CartDrawerProps) {
+// A taxa de entrega depende do endereço (zona por distância, painel → Zonas): só o checkout sabe. Até 2026-12-21 havia aqui
+// um R$ 7,90 e um "frete grátis acima de R$ 80" fixos no código, que não existiam no painel.
+export default function CartDrawer({ open, onClose, onCheckout }: CartDrawerProps) {
   const { items, remove, removeLine, updateQty, subtotal } = useCart();
 
   const sub = subtotal();
-  const total = sub + (sub > 0 ? deliveryFee : 0);
-  const freeRemain = freeFrom - sub;
-  const deliveryLabel = sub === 0 ? "—" : deliveryFee === 0 ? "Grátis" : formatCurrency(deliveryFee);
-  const deliveryColor = deliveryFee === 0 && sub > 0 ? "#5E8A2B" : "#6B5640";
+  const total = sub;
 
   const PALETTE: Record<number, { tint: string; color: string }> = {
     0: { color: "#F26C21", tint: "#FCE6D4" },
@@ -149,15 +145,10 @@ export default function CartDrawer({ open, onClose, onCheckout, freeFrom, delive
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 14, color: "#6B5640", marginBottom: 10 }}>
                 <span>Entrega</span>
-                <span style={{ fontWeight: 700, color: deliveryColor }}>{deliveryLabel}</span>
+                <span style={{ fontWeight: 600, fontSize: 13 }}>{sub === 0 ? "—" : "calculada no checkout"}</span>
               </div>
-              {showFreeHint && (
-                <div style={{ background: "#EAF6E0", color: "#5E8A2B", fontSize: 12.5, fontWeight: 600, padding: "8px 12px", borderRadius: 11, marginBottom: 12, textAlign: "center" }}>
-                  Faltam {formatCurrency(freeRemain > 0 ? freeRemain : 0)} pra ganhar frete grátis! 🚚
-                </div>
-              )}
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 14 }}>
-                <span style={{ fontFamily: "'Baloo 2',sans-serif", fontWeight: 700, fontSize: 18, color: "#4A3526" }}>Total</span>
+                <span style={{ fontFamily: "'Baloo 2',sans-serif", fontWeight: 700, fontSize: 18, color: "#4A3526" }}>Total sem entrega</span>
                 <span style={{ fontFamily: "'Baloo 2',sans-serif", fontWeight: 800, fontSize: 24, color: "#4A3526" }}>{formatCurrency(total)}</span>
               </div>
               <button

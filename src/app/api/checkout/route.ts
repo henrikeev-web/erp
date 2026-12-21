@@ -8,6 +8,7 @@ import { clientIp, hit, tooManyRequests } from "@/lib/rate-limit";
 import { getSessionPricing } from "@/lib/pricing";
 import { RESELLER_INVOICE_DAYS } from "@/lib/invoice-terms";
 import { createOrder, findOrCreateCustomerByPhone, OrderError } from "@/lib/order-service";
+import { NO_DELIVERY_MESSAGE, quoteZone } from "@/lib/delivery-zone";
 
 const schema = z.object({
   // Obrigatório para visitante; ignorado quando há cliente logado na unidade
@@ -74,18 +75,33 @@ export async function POST(req: NextRequest) {
       customerId = (await findOrCreateCustomerByPhone(unit, data.customer)).id;
     }
 
+    // Entrega: a zona (e a taxa) é calculada AQUI pelo endereço. O deliveryZoneId enviado pelo navegador é ignorado,
+    // e endereço que não se localiza é recusado (antes passava sem zona, com frete R$ 0).
     let addressId: string | undefined;
+    let deliveryZoneId: string | undefined;
     if (data.type === "DELIVERY") {
+      let addr: { cep: string; street: string; number: string; neighborhood: string; city: string; state: string };
       if (data.savedAddressId) {
         if (!loggedIn) throw new OrderError("Endereço salvo exige login");
-        addressId = data.savedAddressId; // posse conferida no createOrder
+        const saved = await prisma.customerAddress.findFirst({ where: { id: data.savedAddressId, customerId } });
+        if (!saved) throw new OrderError("Endereço inválido");
+        addr = saved;
       } else if (data.address) {
-        const created = await prisma.customerAddress.create({
-          data: { customerId, label: "Entrega", ...data.address, deliveryZoneId: data.deliveryZoneId },
-        });
-        addressId = created.id;
+        addr = data.address;
       } else {
         throw new OrderError("Informe o endereço de entrega");
+      }
+      const q = await quoteZone(unit.id, addr);
+      if (!q.zone) throw new OrderError(NO_DELIVERY_MESSAGE[q.reason as Exclude<typeof q.reason, "ok">], 422);
+      deliveryZoneId = q.zone.id;
+      if (data.savedAddressId) {
+        addressId = data.savedAddressId;
+        await prisma.customerAddress.update({ where: { id: addressId }, data: { deliveryZoneId } }); // mantém a zona salva atualizada
+      } else {
+        const created = await prisma.customerAddress.create({
+          data: { customerId, label: "Entrega", ...data.address!, deliveryZoneId },
+        });
+        addressId = created.id;
       }
     }
 
@@ -93,7 +109,7 @@ export async function POST(req: NextRequest) {
       unit,
       customerId,
       addressId,
-      deliveryZoneId: data.type === "DELIVERY" ? data.deliveryZoneId : undefined,
+      deliveryZoneId,
       type: data.type,
       notes: data.notes,
       couponCode: data.couponCode,
