@@ -6,7 +6,7 @@ import { quoteZone } from "../src/lib/delivery-zone";
 let bad = 0;
 const t = (name: string, got: unknown, want: unknown) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(ok ? "ok  " : "FAIL", name, ok ? "" : `got=${JSON.stringify(got)} want=${JSON.stringify(want)}`); };
 
-const LOJA = { lat: -20.8088856, lon: -49.3846991 };
+const LOJA = { lat: -20.8110123, lon: -49.3872859 };
 // ponto a X km (em linha reta) ao norte da loja
 const north = (km: number) => ({ lat: LOJA.lat + km / 111.195, lon: LOJA.lon });
 
