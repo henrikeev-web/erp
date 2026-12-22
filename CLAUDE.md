@@ -268,7 +268,15 @@ O Banguelas vendia pelo Goomer (loja 20863; o iFood não é mais ativo). Todo o 
 
 ### Goomer em tempo real (Open Delivery, 2026-11-19)
 
-A loja continua **operando no Goomer** (aceitar, despachar); o ERP só **acompanha** (decisão do dono: sem kanban, estoque, fidelidade nem impressão).
+A loja continua **operando no Goomer** (aceitar, despachar); o ERP só **acompanha** (decisão do dono: sem kanban, fidelidade nem impressão; o estoque passou a baixar em 2026-12-22, ver abaixo).
+
+**Baixa de estoque dos pedidos do Goomer (desde 2026-12-22, pedido do dono: o estoque passa a ser gerenciado no ERP; o Goomer não controla estoque e será desligado em breve).**
+- `ingestOrder` baixa o estoque dos itens na mesma transação (`deductGoomerStock`): movimentação `OUT`, motivo "Pedido Goomer", `reference` = id do pedido. **Não recusa por falta**: a venda já aconteceu, o saldo pode ficar **negativo** (sinal para contar). Produto sem controle de estoque, "Legado Goomer" e combo (a API não diz o que foi escolhido) não baixam.
+- `CANCELLED` "reivindica" o cancelamento (`updateMany` com status ≠ CANCELLED) e devolve **só o que o pedido baixou** (soma das movimentações com `reference` = pedido); pedido antigo, sem baixa, não gera entrada.
+- **Casamento de nomes** (`productMatcher` em `goomer-od-map.ts`): exato → sem marcas de promoção → apelidos (`GOOMER_ALIASES`) → sem palavras de ligação ("de", "com", "e"…), este só com par único. Nome novo que caia no "Legado Goomer": acerte o nome no Goomer/ERP ou acrescente um apelido.
+- **Retroativo**: `npx tsx scripts/goomer-baixa-estoque.ts [--desde ISO] [--aplicar]` (sem `--aplicar` só simula) baixa os pedidos do Goomer posteriores ao último ajuste (contagem) de cada produto e nunca antes de `--desde` (padrão: início da contagem de 21/12 10:39); casa de novo itens do "Legado Goomer"; pula pedido que já tem movimentação (idempotente). Aplicado na produção em 2026-12-22.
+- Movimentação manual de estoque passou a gravar `createdBy` (quem fez).
+- Teste: `npx tsx scripts/test-goomer-estoque.ts` (com banco; também no `e2e-security.sh`).
 
 - **Serviço** `src/lib/goomer-od.ts`, ligado por `src/instrumentation.ts` ao subir o app (mesmo processo ⇒ o SSE chega ao painel). Consulta `GET /v1/events:polling` a cada `GOOMER_OD_POLL_SECONDS` (padrão 30 s, mín. 15). `CREATED` ⇒ `GET /v1/orders/{id}` e grava; `CANCELLED` ⇒ cancela o pedido e o pagamento; outros eventos só vão para o log. **Só confirma o evento (`POST /v1/events/acknowledgment`) depois de gravar**; erro ⇒ o evento volta na próxima consulta. **Nunca** chama confirm/dispatch/cancel no Goomer.
 - **Pedido gravado** já como `DELIVERED`, `source='goomer'`, `externalId` = **UUID do Open Delivery** (o histórico usa o id numérico da API interna: não se cruzam), `historico=false`, número negativo continuando a sequência do histórico ("0.N"), observação `Goomer #000N (tempo real)`. Cliente por telefone (existente não é alterado, só `lastOrderAt`; novo nasce sem notificações); produto pelo nome normalizado (mesma regra do importador) ou "Legado Goomer". Pagamento `PAID` (pré-pago ⇒ `ONLINE_*`; na entrega ⇒ método da maquininha/dinheiro, com troco). Idempotente por `[unitId, source, externalId]` + lock do número.

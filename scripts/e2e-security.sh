@@ -153,6 +153,8 @@ ok "checkout: quantidade absurda recusada (422)" "$(curl -s -o /dev/null -w '%{h
 
 echo "== entrega: zona calculada no servidor pelo endereço"
 npx tsx scripts/test-delivery-zone.ts 2>&1 | grep -E "^(ok|FAIL)|tudo ok|FALHA" | sed 's/^/   /'; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+echo "== Goomer: baixa de estoque e casamento de nomes"
+npx tsx scripts/test-goomer-estoque.ts 2>&1 | grep -E "^(ok|FAIL)|tudo ok|FALHA" | sed 's/^/   /'; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
 ADDR_SP='"address":{"cep":"01001-000","street":"Praça da Sé","number":"1","neighborhood":"Centro","city":"São Paulo","state":"SP"}'
 ADDR_FORA='"address":{"cep":"13010-000","street":"Rua X","number":"1","neighborhood":"Centro","city":"Campinas","state":"SP"}'
 ok "taxa: endereço fora das zonas não tem entrega" "$(curl -s -X POST $B/api/entrega/taxa -H 'content-type: application/json' -H 'x-forwarded-for: 7.7.8.1' -d "${ADDR_FORA#\"address\":}" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["reason"], d["zone"])')" "out_of_range None"

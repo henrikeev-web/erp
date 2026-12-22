@@ -27,6 +27,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         type,
         quantity: type === "ADJUSTMENT" ? quantity - stockItem.quantity : type === "OUT" ? stockItem.quantity - newQty : quantity,
         reason: reason ?? (type === "IN" ? "Entrada manual" : type === "OUT" ? "Saída manual" : "Ajuste"),
+        createdBy: auth.userId, // quem movimentou (antes ficava vazio)
       },
     });
     return { status: 200 as const, quantity: newQty };

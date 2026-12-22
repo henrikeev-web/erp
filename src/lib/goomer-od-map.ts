@@ -65,6 +65,38 @@ export const stripMarks = (s: string) =>
     .replace(/\s+promo!*$/, "")
     .trim();
 
+/** Nome sem palavras de ligação ("de", "com", "e"…): "Creme de Mandioquinha" casa com "Creme mandioquinha". */
+const STOP = new Set(["de", "da", "do", "das", "dos", "com", "e", "a", "o", "c/"]);
+export const looseName = (n: string) => n.split(" ").filter((w) => !STOP.has(w)).join(" ");
+
+/** Nomes do Goomer que não batem com o catálogo nem sem as palavras de ligação (nome normalizado → nome no ERP). */
+export const GOOMER_ALIASES: Record<string, string> = {
+  "papinha peixinho amassadinha": "Papinha peixinho",
+  "risotinho de carne e cabotia": "Risotinho de carne",
+  "pao de beijo (batata doce)": "Pão de beijo",
+};
+
+/**
+ * Casa o nome do item do Goomer com um produto do catálogo. Ordem: nome exato (normalizado), sem as marcas
+ * de promoção ("*Apenas 03 unids*"), apelido conhecido e, por último, sem as palavras de ligação — este só
+ * quando um único produto bate. Sem par ⇒ null ("Legado Goomer").
+ */
+export function productMatcher(products: { id: string; name: string; active: boolean }[]) {
+  const byName = new Map<string, string>();
+  const byLoose = new Map<string, string | null>(); // null = mais de um produto com a mesma chave
+  for (const p of [...products].sort((a, b) => Number(a.active) - Number(b.active))) byName.set(normName(p.name), p.id); // ativo prevalece
+  for (const p of products) {
+    const k = looseName(normName(p.name));
+    const cur = byLoose.get(k);
+    byLoose.set(k, cur === undefined ? p.id : cur === p.id ? p.id : null);
+  }
+  return (name: string): string | null => {
+    const n = normName(name), s = stripMarks(n);
+    const alias = GOOMER_ALIASES[s];
+    return byName.get(n) ?? byName.get(s) ?? (alias ? byName.get(normName(alias)) : undefined) ?? byLoose.get(looseName(s)) ?? null;
+  };
+}
+
 export function mapPayment(o: OdOrder): { method: PaymentMethodErp; prepaid: boolean; changeFor: number | null; brand?: string } {
   const m = o.payments?.methods?.[0];
   const prepaid = (m?.type ?? "").toUpperCase() === "PREPAID" || ((o.payments?.prepaid ?? 0) > 0 && !(o.payments?.pending ?? 0));

@@ -3,9 +3,10 @@
 // O Goomer continua sendo onde a loja opera os pedidos (aceitar, despachar). O ERP só ACOMPANHA:
 // - consulta GET /v1/events:polling a cada GOOMER_OD_POLL_SECONDS (padrão 30 s, mín. 15; HTTP 429 ⇒ pausa);
 // - para CREATED busca o pedido (GET /v1/orders/{id}) e grava no ERP já como ENTREGUE
-//   (source='goomer', externalId=id Open Delivery), sem estoque, fidelidade nem impressão (só a mensagem automática de
+//   (source='goomer', externalId=id Open Delivery), com BAIXA DE ESTOQUE (desde 2026-12-22; o estoque pode ficar
+//   negativo, a venda já aconteceu), sem fidelidade nem impressão (só a mensagem automática de
 //   src/lib/order-messages.ts, se ligada);
-// - CANCELLED marca o pedido como cancelado; os demais eventos só são registrados no log;
+// - CANCELLED marca o pedido como cancelado e devolve ao estoque o que ele baixou; os demais eventos só vão para o log;
 // - só DEPOIS de gravar confirma o evento (POST /v1/events/acknowledgment). Erro ⇒ não confirma e o
 //   evento volta na próxima consulta. NUNCA chama confirm/dispatch/cancel do pedido.
 //
@@ -17,7 +18,7 @@
 import { prisma } from "./prisma";
 import { emitAdminEvent } from "./sse";
 import { scheduleOrderMessage } from "./order-messages";
-import { mapOrder, normName, stripMarks, type OdOrder } from "./goomer-od-map";
+import { mapOrder, productMatcher, type OdOrder } from "./goomer-od-map";
 
 const SOURCE = "goomer";
 const BASE = () => (process.env.GOOMER_OD_BASE_URL || "https://partner-api.goomer.app/opendelivery").replace(/\/$/, "");
@@ -131,8 +132,7 @@ export async function ingestOrder(od: OdOrder): Promise<{ created: boolean; orde
 
   // Produtos da unidade por nome normalizado (mesma regra do importador); sem par ⇒ "Legado Goomer".
   const products = await prisma.product.findMany({ where: { unitId: unit.id }, select: { id: true, name: true, active: true } });
-  const byName = new Map<string, string>();
-  for (const p of products.sort((a, b) => Number(a.active) - Number(b.active))) byName.set(normName(p.name), p.id); // ativo prevalece
+  const match = productMatcher(products);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- client Prisma 7 sem tipos (ver CLAUDE.md)
   const result = await prisma.$transaction(async (tx: any) => {
@@ -143,8 +143,7 @@ export async function ingestOrder(od: OdOrder): Promise<{ created: boolean; orde
 
     let legadoId: string | null = null;
     const productFor = async (name: string) => {
-      const n = normName(name);
-      const hit = byName.get(n) ?? byName.get(stripMarks(n));
+      const hit = match(name);
       if (hit) return hit;
       if (!legadoId) {
         const leg = await tx.product.findFirst({ where: { unitId: unit.id, name: "Legado Goomer" }, select: { id: true } });
@@ -210,6 +209,7 @@ export async function ingestOrder(od: OdOrder): Promise<{ created: boolean; orde
       },
       select: { id: true, number: true },
     });
+    await deductGoomerStock(tx, order.id, items);
     return { created: true, orderId: order.id, number: order.number, customerName: customer.name, unitId: unit.id };
   });
 
@@ -220,6 +220,47 @@ export async function ingestOrder(od: OdOrder): Promise<{ created: boolean; orde
     scheduleOrderMessage(result.orderId);
   }
   return { created: result.created, orderId: result.orderId, number: result.number };
+}
+
+// ── Estoque ─────────────────────────────────────────────────────────────────
+const STOCK_REASON = "Pedido Goomer";
+
+/**
+ * Baixa o estoque dos itens de um pedido do Goomer. Diferente do site, NÃO recusa por falta: a venda já
+ * aconteceu no Goomer, então o saldo pode ficar negativo (sinal para contar o estoque). Produto sem controle
+ * de estoque e "Legado Goomer" são ignorados. Combo do Goomer não baixa (a API não diz o que foi escolhido).
+ * Cada baixa vira uma movimentação OUT com reference = id do pedido (é o que o cancelamento devolve).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function deductGoomerStock(tx: any, orderId: string, items: { productId: string; quantity: number }[]) {
+  const need = new Map<string, number>();
+  for (const i of items) if (i.quantity > 0) need.set(i.productId, (need.get(i.productId) ?? 0) + i.quantity);
+  if (!need.size) return [];
+  const stocks = await tx.stockItem.findMany({
+    where: { productId: { in: [...need.keys()] }, product: { comboSize: null } },
+    select: { id: true, productId: true },
+  });
+  const done: { stockItemId: string; quantity: number }[] = [];
+  for (const s of stocks) {
+    const qty = need.get(s.productId)!;
+    await tx.stockItem.update({ where: { id: s.id }, data: { quantity: { decrement: qty } } });
+    await tx.stockMovement.create({ data: { stockItemId: s.id, type: "OUT", quantity: qty, reason: STOCK_REASON, reference: orderId } });
+    done.push({ stockItemId: s.id, quantity: qty });
+  }
+  return done;
+}
+
+/** Devolve exatamente o que o pedido baixou (movimentações OUT − IN com reference = pedido). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function restoreGoomerStock(tx: any, orderId: string, number: number) {
+  const movs = await tx.stockMovement.findMany({ where: { reference: orderId, type: { in: ["OUT", "IN"] } }, select: { stockItemId: true, type: true, quantity: true } });
+  const net = new Map<string, number>();
+  for (const m of movs) net.set(m.stockItemId, (net.get(m.stockItemId) ?? 0) + (m.type === "OUT" ? m.quantity : -m.quantity));
+  for (const [stockItemId, qty] of net) {
+    if (qty <= 0) continue;
+    await tx.stockItem.update({ where: { id: stockItemId }, data: { quantity: { increment: qty } } });
+    await tx.stockMovement.create({ data: { stockItemId, type: "IN", quantity: qty, reason: `Cancelamento do pedido Goomer 0.${-number}`, reference: orderId } });
+  }
 }
 
 async function alreadyStored(externalId: string) {
@@ -233,10 +274,19 @@ export async function cancelOrder(externalId: string) {
   if (!order) return false; // pedido anterior à integração: nada a fazer
   if (order.status === "CANCELLED") return true;
   const now = new Date();
-  await prisma.$transaction([
-    prisma.order.update({ where: { id: order.id }, data: { status: "CANCELLED", cancelledAt: now, deliveredAt: null, cancelReason: "Cancelado no Goomer" } }),
-    prisma.payment.updateMany({ where: { orderId: order.id }, data: { status: "CANCELLED" } }),
-  ]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- client Prisma 7 sem tipos (ver CLAUDE.md)
+  const claimed = await prisma.$transaction(async (tx: any) => {
+    // "Reivindica" o cancelamento: só quem mudar o status devolve o estoque (evento repetido não devolve duas vezes).
+    const r = await tx.order.updateMany({
+      where: { id: order.id, status: { not: "CANCELLED" } },
+      data: { status: "CANCELLED", cancelledAt: now, deliveredAt: null, cancelReason: "Cancelado no Goomer" },
+    });
+    if (r.count === 0) return false;
+    await tx.payment.updateMany({ where: { orderId: order.id }, data: { status: "CANCELLED" } });
+    await restoreGoomerStock(tx, order.id, order.number);
+    return true;
+  });
+  if (!claimed) return true;
   emitAdminEvent({ unitId: unit.id, type: "order_external", orderId: order.id, orderNumber: order.number, status: "CANCELLED" });
   return true;
 }
