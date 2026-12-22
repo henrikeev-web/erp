@@ -23,6 +23,9 @@ t("apelido: Papinha Peixinho - amassadinha", m("*Apenas 02 unids* Papinha Peixin
 t("apelido: Risotinho de Carne e cabotiã", m("Risotinho de Carne e cabotiã"), "f");
 t("chave solta ambígua não casa", m("Bolo banana"), null);
 t("sem par", m("Arroz Natalino com lombo suíno"), null);
+const m2 = productMatcher([{ id: "esc", name: "Escovinha Banguelas", active: true }, { id: "bab", name: "Babador de silicone", active: false }]);
+t("marca com ponto: '*Apenas 10 unids.* Escovinha'", m2("*Apenas 10 unids.* Escovinha Banguelas"), "esc");
+t("sufixo 'ULTIMAS PEÇAS'", m2("Babador de silicone - ULTIMAS PEÇAS"), "bab");
 
 (async () => {
   const db: any = prisma;

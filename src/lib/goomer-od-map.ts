@@ -61,8 +61,9 @@ export const normName = (s: string) =>
 export const stripMarks = (s: string) =>
   s
     .replace(/^(promocao|promo)!*\s+/, "")
-    .replace(/^(apenas\s+)?\d+\s+(unidades|unids?)\s+/, "")
+    .replace(/^(apenas\s+)?\d+\s+(unidades|unids?)\.?\s+/, "") // "*Apenas 10 unids.* Escovinha"
     .replace(/\s+promo!*$/, "")
+    .replace(/\s+(ultimas pecas|ultimas unidades)!*$/, "")
     .trim();
 
 /** Nome sem palavras de ligação ("de", "com", "e"…): "Creme de Mandioquinha" casa com "Creme mandioquinha". */
