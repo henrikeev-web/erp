@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   LayoutDashboard, ShoppingBag, Users, Package, BarChart3,
   Settings, Tag, MapPin, LogOut, Menu, X, ChefHat,
-  FileText, Star, Bell, Layers, School, Wallet, Bike, Boxes, Store, Network, Megaphone, Trophy, Truck, ChevronsLeft, ChevronsRight,
+  FileText, Star, Bell, Layers, School, Wallet, Bike, Boxes, Store, Network, Megaphone, Trophy, Truck, ChevronsLeft, ChevronsRight, CalendarDays,
 } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { cn } from "@/lib/utils";
@@ -15,6 +15,7 @@ const NAV = [
   { href: "/admin", icon: LayoutDashboard, label: "Dashboard" },
   { href: "/admin/pedidos", icon: ShoppingBag, label: "Pedidos" },
   { href: "/admin/producao", icon: ChefHat, label: "Produção" },
+  { href: "/admin/agenda-producao", icon: CalendarDays, label: "Agenda de produção" },
   { href: "/admin/clientes", icon: Users, label: "Clientes" },
   { href: "/admin/produtos", icon: Package, label: "Produtos" },
   { href: "/admin/combos", icon: Boxes, label: "Combos" },

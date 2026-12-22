@@ -35,6 +35,7 @@ CSRF=$(curl -s -c $J $B/api/auth/csrf | python3 -I -c "import json,sys;print(jso
 curl -s -b $J -c $J -o /dev/null -X POST $B/api/auth/callback/credentials -d "csrfToken=$CSRF&email=admin@banguelas.com.br&password=admin123&json=true"
 ok "login admin" "$(curl -s -b $J $B/api/auth/session | grep -c ADMIN)" 1
 
+echo "== agenda de produção (painel e site)"; BASE=$B npx tsx scripts/test-agenda-producao.ts 2>&1 | grep -E "^(ok|FAIL)|tudo ok|FALHA" | grep -v "^ok" | sed 's/^/   /'; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
 echo "== path traversal / uploads"
 mkdir -p public/uploads/products; echo x > certs/SENTINELA.txt
 for u in "/uploads/../../certs/SENTINELA.txt" "/uploads/products/../x.webp" "javascript:alert(1)"; do

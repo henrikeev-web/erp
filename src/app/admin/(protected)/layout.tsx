@@ -33,7 +33,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     <div className="flex h-screen bg-zinc-50 overflow-hidden">
       <AdminSidebar user={session.user} unitType={unit.type} />
       {unit.type === "FRANCHISE" && <AnnouncementsHost />}
-      <main className="flex-1 overflow-y-auto lg:ml-0">
+      <main className="flex-1 min-w-0 overflow-y-auto lg:ml-0">
         {children}
       </main>
     </div>

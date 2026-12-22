@@ -46,6 +46,21 @@ interface MenuClientProps {
   }[];
 }
 
+/** Agenda da cozinha (GET /api/agenda-cozinha): só os dias lançados pela equipe. */
+type KitchenDay = { date: string; dayOff: { reason: string | null } | null; productIds: string[]; doneIds?: string[] };
+const WEEKDAY = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+const MONTH = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const isoDate = (iso: string) => new Date(`${iso}T00:00:00Z`);
+const nextIso = (iso: string) => new Date(isoDate(iso).getTime() + 86_400_000).toISOString().slice(0, 10);
+const longDay = (iso: string) => { const d = isoDate(iso); return `${WEEKDAY[d.getUTCDay()]}, ${d.getUTCDate()} de ${MONTH[d.getUTCMonth()]}`; };
+/** "hoje", "amanhã" ou "sexta, 26/12" */
+function shortDay(iso: string, today: string) {
+  if (iso === today) return "hoje";
+  if (iso === nextIso(today)) return "amanhã";
+  const d = isoDate(iso);
+  return `${WEEKDAY[d.getUTCDay()].toLowerCase()}, ${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+}
+
 const PALETTE = [
   { color: "#F26C21", tint: "#FCE6D4" },
   { color: "#62C1B1", tint: "#DBF1ED" },
@@ -94,6 +109,29 @@ export default function MenuClient({ brand, bannerSlides, categories, products, 
   const [builder, setBuilder] = useState<MenuClientProps["products"][0] | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [view, setView] = useState<"menu" | "agenda">("menu");
+  const [kitchen, setKitchen] = useState<{ today: string; days: KitchenDay[] } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/agenda-cozinha")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (alive && j?.days) setKitchen({ today: j.today, days: j.days }); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  // link direto para a aba (ex.: compartilhar no WhatsApp/Instagram): /cardapio#agenda
+  useEffect(() => {
+    const sync = () => setView(window.location.hash === "#agenda" ? "agenda" : "menu");
+    sync();
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+  function openView(v: "menu" | "agenda") {
+    setView(v);
+    try { history.replaceState(null, "", v === "agenda" ? "#agenda" : window.location.pathname + window.location.search); } catch {}
+    window.scrollTo({ top: 0 });
+  }
 
   const [slideIdx, setSlideIdx] = useState(0);
   const [slidePaused, setSlidePaused] = useState(false);
@@ -135,6 +173,25 @@ export default function MenuClient({ brand, bannerSlides, categories, products, 
       .filter((g) => g.items.length > 0),
     [categories, filtered]
   );
+
+  const kitchenDays = useMemo(() => {
+    if (!kitchen) return [];
+    const byId = new Map(products.map((p) => [p.id, p]));
+    return kitchen.days
+      .map((d) => ({ ...d, items: d.productIds.map((id) => byId.get(id)).filter((p): p is typeof products[0] => !!p).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")) }))
+      .filter((d) => d.dayOff || d.items.length > 0);
+  }, [kitchen, products]);
+
+  /** Próximo dia em que o produto sai da cozinha (para "Esgotado · volta …"). */
+  const nextProduction = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const d of kitchenDays) for (const p of d.items) if (!m.has(p.id) && !d.doneIds?.includes(p.id)) m.set(p.id, d.date);
+    return m;
+  }, [kitchenDays]);
+  const soldOutNote = (p: typeof products[0]) => {
+    const d = nextProduction.get(p.id);
+    return d && kitchen ? `Volta ${shortDay(d, kitchen.today)}` : null;
+  };
 
   const uncategorized = useMemo(() => filtered.filter((p) => !p.categoryId && !p.featured), [filtered]);
 
@@ -263,6 +320,27 @@ export default function MenuClient({ brand, bannerSlides, categories, products, 
               </button>
             </div>
 
+            {/* Abas: só aparecem quando a cozinha lançou algum dia */}
+            {kitchenDays.length > 0 && (
+              <nav aria-label="Seções" style={{ display: "flex", gap: 6, overflowX: "auto" }}>
+                {([["menu", "Cardápio"], ["agenda", "Agenda da cozinha"]] as const).map(([v, label]) => (
+                  <button
+                    key={v}
+                    className="bgl-tab"
+                    aria-current={view === v ? "page" : undefined}
+                    onClick={() => openView(v)}
+                    style={{ background: view === v ? "#4A3526" : "transparent", color: view === v ? "#fff" : "#8A7A68" }}
+                  >
+                    {label}
+                    {v === "agenda" && view !== "agenda" && (
+                      <span style={{ background: "#FAD200", color: "#4A3526", fontSize: 10.5, padding: "2px 7px", borderRadius: 999, marginLeft: 6, fontWeight: 700 }}>novo</span>
+                    )}
+                  </button>
+                ))}
+              </nav>
+            )}
+
+            {view === "menu" && (<>
             {/* Search */}
             <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
               <span style={{ position: "absolute", left: 16, display: "flex", pointerEvents: "none" }}>
@@ -301,10 +379,26 @@ export default function MenuClient({ brand, bannerSlides, categories, products, 
                 );
               })}
             </div>
+            </>)}
 
           </div>
         </header>
 
+        {view === "agenda" ? (
+          <KitchenAgenda
+            days={kitchenDays}
+            today={kitchen?.today ?? ""}
+            productColorMap={productColorMap}
+            getMainImage={getMainImage}
+            getCartQty={getCartQty}
+            isOutOfStock={isOutOfStock}
+            onOpen={openProduct}
+            onAdd={handleAdd}
+            onInc={(p) => updateQty(p.id, getCartQty(p.id) + 1)}
+            onDec={(p) => updateQty(p.id, getCartQty(p.id) - 1)}
+            onBack={() => openView("menu")}
+          />
+        ) : (<>
         {/* ── HERO / CARROSSEL ── */}
         <section style={{ maxWidth: 1180, margin: "18px auto 0", padding: "0 20px" }}>
           {activeSlides.length > 0 ? (
@@ -405,6 +499,7 @@ export default function MenuClient({ brand, bannerSlides, categories, products, 
               getMainImage={getMainImage}
               getCartQty={getCartQty}
               isOutOfStock={isOutOfStock}
+              soldOutNote={soldOutNote}
               onOpen={openProduct}
               onAdd={handleAdd}
               onInc={(p) => updateQty(p.id, getCartQty(p.id) + 1)}
@@ -423,6 +518,7 @@ export default function MenuClient({ brand, bannerSlides, categories, products, 
               getMainImage={getMainImage}
               getCartQty={getCartQty}
               isOutOfStock={isOutOfStock}
+              soldOutNote={soldOutNote}
               onOpen={openProduct}
               onAdd={handleAdd}
               onInc={(p) => updateQty(p.id, getCartQty(p.id) + 1)}
@@ -441,6 +537,7 @@ export default function MenuClient({ brand, bannerSlides, categories, products, 
               getMainImage={getMainImage}
               getCartQty={getCartQty}
               isOutOfStock={isOutOfStock}
+              soldOutNote={soldOutNote}
               onOpen={openProduct}
               onAdd={handleAdd}
               onInc={(p) => updateQty(p.id, getCartQty(p.id) + 1)}
@@ -456,6 +553,7 @@ export default function MenuClient({ brand, bannerSlides, categories, products, 
             </div>
           )}
         </main>
+        </>)}
 
         {/* ── MODAL PRODUTO ── */}
         {selectedProduct && (() => {
@@ -641,6 +739,10 @@ interface ProductSectionProps {
   getMainImage: (images: { url: string; isMain: boolean }[]) => string | null;
   getCartQty: (id: string) => number;
   isOutOfStock: (p: MenuClientProps["products"][0]) => boolean;
+  /** Texto extra no selo de esgotado ("Volta sexta, 26/12"); sem texto mostra "Indisponível" como antes */
+  soldOutNote?: (p: MenuClientProps["products"][0]) => string | null;
+  /** Selo ao lado do título (ex.: "sai hoje") */
+  badge?: string;
   onOpen: (p: MenuClientProps["products"][0]) => void;
   onAdd: (p: MenuClientProps["products"][0]) => void;
   onInc: (p: MenuClientProps["products"][0]) => void;
@@ -651,7 +753,7 @@ interface ProductSectionProps {
 
 const COLLAPSED_COUNT = 8;
 
-function ProductSection({ title, age, star, products, productColorMap, getMainImage, getCartQty, isOutOfStock, onOpen, onAdd, onInc, onDec, collapsed, onVerMais }: ProductSectionProps) {
+function ProductSection({ title, age, star, badge, products, productColorMap, getMainImage, getCartQty, isOutOfStock, soldOutNote, onOpen, onAdd, onInc, onDec, collapsed, onVerMais }: ProductSectionProps) {
   const visible = collapsed ? products.slice(0, COLLAPSED_COUNT) : products;
   const hasMore = collapsed && products.length > COLLAPSED_COUNT;
 
@@ -670,6 +772,9 @@ function ProductSection({ title, age, star, products, productColorMap, getMainIm
             {age}
           </div>
         )}
+        {badge && (
+          <span style={{ background: "#FAD200", color: "#4A3526", fontFamily: "'Baloo 2',sans-serif", fontWeight: 700, fontSize: 13, padding: "4px 12px", borderRadius: 999 }}>{badge}</span>
+        )}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(232px,1fr))", gap: 18, marginTop: 18 }}>
         {visible.map((product) => (
@@ -680,6 +785,7 @@ function ProductSection({ title, age, star, products, productColorMap, getMainIm
             mainImage={getMainImage(product.images)}
             qty={getCartQty(product.id)}
             outOfStock={isOutOfStock(product)}
+            soldOutNote={soldOutNote?.(product) ?? null}
             onOpen={() => onOpen(product)}
             onAdd={(e) => { e.stopPropagation(); onAdd(product); }}
             onInc={(e) => { e.stopPropagation(); onInc(product); }}
@@ -709,17 +815,18 @@ interface ProductCardProps {
   mainImage: string | null;
   qty: number;
   outOfStock: boolean;
+  soldOutNote?: string | null;
   onOpen: () => void;
   onAdd: (e: React.MouseEvent) => void;
   onInc: (e: React.MouseEvent) => void;
   onDec: (e: React.MouseEvent) => void;
 }
 
-function ProductCard({ product, colors, mainImage, qty, outOfStock, onOpen, onAdd, onInc, onDec }: ProductCardProps) {
+function ProductCard({ product, colors, mainImage, qty, outOfStock, soldOutNote, onOpen, onAdd, onInc, onDec }: ProductCardProps) {
   const discount = product.priceOriginal ? Math.round((1 - product.price / product.priceOriginal) * 100) : 0;
 
   return (
-    <div className="bgl-card" onClick={onOpen} role="button" tabIndex={0} style={{ opacity: outOfStock ? .6 : 1 }}>
+    <div className="bgl-card" onClick={onOpen} role="button" tabIndex={0} style={{ opacity: outOfStock && !soldOutNote ? .6 : 1 }}>
       {/* Image area */}
       <div style={{ position: "relative", aspectRatio: "4/3", background: colors.tint, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
         <div style={{ position: "absolute", inset: 0, background: "repeating-linear-gradient(135deg,rgba(255,255,255,0) 0 15px,rgba(255,255,255,.32) 15px 16px)" }} />
@@ -745,8 +852,11 @@ function ProductCard({ product, colors, mainImage, qty, outOfStock, onOpen, onAd
           </div>
         )}
         {outOfStock && (
-          <div style={{ position: "absolute", inset: 0, zIndex: 4, background: "rgba(251,246,236,.75)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <span style={{ fontFamily: "'Baloo 2',sans-serif", fontWeight: 700, fontSize: 13, color: "#8A7A68", background: "#fff", padding: "5px 14px", borderRadius: 999, border: "1.5px solid #EBDDC8" }}>Indisponível</span>
+          <div style={{ position: "absolute", inset: 0, zIndex: 4, background: "rgba(251,246,236,.75)", display: "flex", flexDirection: "column", gap: 6, alignItems: "center", justifyContent: "center", padding: 8, textAlign: "center" }}>
+            <span style={{ fontFamily: "'Baloo 2',sans-serif", fontWeight: 700, fontSize: 13, color: "#8A7A68", background: "#fff", padding: "5px 14px", borderRadius: 999, border: "1.5px solid #EBDDC8" }}>{soldOutNote ? "Esgotado" : "Indisponível"}</span>
+            {soldOutNote && (
+              <span style={{ fontFamily: "'Baloo 2',sans-serif", fontWeight: 700, fontSize: 13.5, color: "#4A3526", background: "#FAD200", padding: "5px 14px", borderRadius: 999, boxShadow: "0 4px 10px rgba(250,210,0,.35)" }}>{soldOutNote}</span>
+            )}
           </div>
         )}
       </div>
@@ -783,5 +893,85 @@ function ProductCard({ product, colors, mainImage, qty, outOfStock, onOpen, onAd
         </div>
       </div>
     </div>
+  );
+}
+
+// ── Agenda da cozinha ────────────────────────────────────────────────────────
+
+type KitchenAgendaProps = Omit<ProductSectionProps, "title" | "products" | "age" | "star" | "badge" | "soldOutNote" | "collapsed" | "onVerMais"> & {
+  days: (KitchenDay & { items: MenuClientProps["products"] })[];
+  today: string;
+  onBack: () => void;
+};
+
+function KitchenAgenda({ days, today, onBack, ...section }: KitchenAgendaProps) {
+  const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  return (
+    <main style={{ maxWidth: 1180, margin: "0 auto", padding: "10px 20px 90px" }}>
+      <section style={{ padding: "22px 0 4px", display: "grid", gap: 6 }}>
+        <div style={{ fontFamily: "'Permanent Marker',cursive", color: "#2E8576", fontSize: 15 }}>feito fresquinho, toda semana</div>
+        <h1 style={{ fontFamily: "'Baloo 2',sans-serif", fontWeight: 800, fontSize: "clamp(30px,5vw,44px)", lineHeight: 1, margin: 0, color: "#4A3526", textWrap: "balance" }}>
+          O que sai da <span style={{ color: "#F26C21" }}>cozinha</span> nos próximos dias
+        </h1>
+        <p style={{ margin: "4px 0 0", maxWidth: "60ch", color: "#8A7A68", lineHeight: 1.55, fontSize: 14.5 }}>
+          Acabou a papinha preferida? Veja aqui o dia em que ela é preparada de novo e já se programe para pedir.
+        </p>
+      </section>
+
+      {days.length === 0 ? (
+        <div style={{ textAlign: "center", padding: "60px 20px", color: "#8A7A68" }}>
+          <div style={{ fontFamily: "'Baloo 2',sans-serif", fontWeight: 700, fontSize: 22, color: "#4A3526" }}>A agenda desta semana ainda não saiu</div>
+          <button onClick={onBack} className="bgl-btn-primary" style={{ marginTop: 18 }}>Ver o cardápio</button>
+        </div>
+      ) : (
+        <>
+          <div role="list" style={{ display: "flex", gap: 8, overflowX: "auto", padding: "18px 0 6px" }}>
+            {days.map((d) => {
+              const isToday = d.date === today;
+              const dt = new Date(`${d.date}T00:00:00Z`);
+              return (
+                <button
+                  key={d.date}
+                  role="listitem"
+                  onClick={() => document.getElementById(`dia-${d.date}`)?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" })}
+                  style={{
+                    flex: "none", minWidth: 74, borderRadius: 18, padding: "9px 10px", textAlign: "center", cursor: "pointer", display: "grid", gap: 1,
+                    fontFamily: "'Poppins',sans-serif", border: `2px solid ${isToday ? "#F26C21" : "#EBDDC8"}`,
+                    background: isToday ? "#F26C21" : "#fff", color: isToday ? "#fff" : "#4A3526", boxShadow: isToday ? "0 4px 0 #C9530C" : "none",
+                  }}
+                >
+                  <span style={{ fontSize: 11.5, textTransform: "uppercase", letterSpacing: ".06em", fontWeight: 600, color: isToday ? "#fff" : "#8A7A68" }}>{isToday ? "hoje" : WEEKDAY[dt.getUTCDay()].slice(0, 3)}</span>
+                  <b style={{ fontFamily: "'Baloo 2',sans-serif", fontSize: 22, lineHeight: 1 }}>{dt.getUTCDate()}</b>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: isToday ? "#fff" : d.dayOff ? "#9A8A78" : "#2E8576" }}>
+                    {d.dayOff ? "folga" : `${d.items.length} prato${d.items.length === 1 ? "" : "s"}`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {days.map((d) => (
+            <div key={d.date} id={`dia-${d.date}`} style={{ scrollMarginTop: 120 }}>
+              {d.dayOff ? (
+                <section style={{ marginTop: 36 }}>
+                  <h2 style={{ fontFamily: "'Baloo 2',sans-serif", fontWeight: 700, fontSize: "clamp(22px,3.2vw,30px)", color: "#4A3526", margin: 0 }}>{longDay(d.date)}</h2>
+                  <div style={{ marginTop: 14, background: "#F7EEDF", border: "2px dashed #EBDDC8", borderRadius: 20, padding: 18, color: "#8A7A68" }}>
+                    <b style={{ fontFamily: "'Baloo 2',sans-serif", fontSize: 16, color: "#4A3526" }}>{d.dayOff.reason || "A cozinha não produz neste dia"}</b>
+                  </div>
+                </section>
+              ) : (
+                <ProductSection
+                  {...section}
+                  title={longDay(d.date)}
+                  badge={d.date === today ? "sai hoje" : undefined}
+                  products={d.items}
+                  soldOutNote={(p) => (d.doneIds?.includes(p.id) ? null : d.date === today ? "Sai hoje" : "Sai neste dia")}
+                />
+              )}
+            </div>
+          ))}
+        </>
+      )}
+    </main>
   );
 }

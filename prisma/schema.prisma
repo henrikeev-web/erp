@@ -96,6 +96,9 @@ model Unit {
   franchiseeCustomer  Customer?            @relation("FranchiseCustomer")
   announcementTargets AnnouncementTarget[]
   awardGrants         AwardGrant[]
+  productionRoutines  ProductionRoutine[]
+  productionEntries   ProductionEntry[]
+  productionDaysOff   ProductionDayOff[]
 }
 
 // ─── USUÁRIOS ADMIN / STAFF ──────────────────────────────────────────────────
@@ -351,6 +354,8 @@ model Product {
   comboItems           ComboItem[]           @relation("ComboOf")
   inCombos             ComboItem[]           @relation("ComboComponent")
   orderComponents      OrderItemComponent[]
+  productionRoutines   ProductionRoutine[]
+  productionEntries    ProductionEntry[]
 
   @@unique([unitId, sku])
   @@unique([unitId, sourceProductId])
@@ -675,6 +680,57 @@ enum StockMovementType {
   ADJUSTMENT
   PRODUCTION
   WASTE
+}
+
+// ─── AGENDA DE PRODUÇÃO ──────────────────────────────────────────────────────
+// Rotina semanal (o que a cozinha prepara em cada dia da semana) + ajustes por data.
+// O dia efetivo = rotina do dia da semana − itens pulados + extras; folga esconde o dia inteiro.
+// "Produzido" sobe o estoque (StockMovement PRODUCTION, reference = id do ProductionEntry). Ver src/lib/production.ts.
+
+model ProductionRoutine {
+  id        String   @id @default(cuid())
+  unitId    String
+  productId String
+  weekday   Int // 0 = domingo … 6 = sábado
+  createdAt DateTime @default(now())
+
+  unit    Unit    @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([unitId, productId, weekday])
+  @@index([unitId, weekday])
+}
+
+model ProductionEntry {
+  id          String    @id @default(cuid())
+  unitId      String
+  productId   String
+  date        DateTime  @db.Date
+  extra       Boolean   @default(false) // true = incluído só nesta data (fora da rotina)
+  skipped     Boolean   @default(false) // true = item da rotina que NÃO sai nesta data
+  producedQty Int? // preenchido ao marcar "Produzido"
+  producedAt  DateTime?
+  producedBy  String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  unit    Unit    @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([unitId, productId, date])
+  @@index([unitId, date])
+}
+
+model ProductionDayOff {
+  id        String   @id @default(cuid())
+  unitId    String
+  date      DateTime @db.Date
+  reason    String? // aparece no site ("Natal: a cozinha descansa")
+  createdAt DateTime @default(now())
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@unique([unitId, date])
 }
 
 // ─── CRM / FOLLOW-UP ─────────────────────────────────────────────────────────

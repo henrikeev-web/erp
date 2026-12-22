@@ -305,6 +305,15 @@ Ao entrar um pedido, o cliente recebe uma mensagem pelo número da Banguelas na 
 
 ---
 
+## Agenda de produção (2026-12-22, em produção)
+Pedido de cliente: saber em que dia cada prato é preparado. **Não confundir** com `/admin/producao` (kanban dos pedidos).
+- **Modelos** (aditivos, o `db push` do deploy aplica sem perda): `ProductionRoutine` (unidade + produto + `weekday` 0=dom…6=sáb), `ProductionEntry` (ajuste de uma data: `extra` = só nesse dia, `skipped` = prato da rotina que não sai nesse dia, `producedQty/At/By`), `ProductionDayOff` (folga, `reason` aparece no site). Datas `@db.Date` em "AAAA-MM-DD" no fuso de São Paulo (`src/lib/production.ts`: `todaySP`, `buildAgenda`, `publicAgenda`).
+- **Painel** `/admin/agenda-producao`: "Próximos dias" (qualquer staff: incluir/tirar prato numa data, folga, **Produzido**) e "Rotina da semana" (só ADMIN/SUPER_ADMIN; `PUT /api/producao/rotina`).
+- **Produzido** (`POST /api/producao/produzido`): só hoje ou até 14 dias atrás, prato tem de estar na agenda do dia; soma ao estoque com `StockMovement` `PRODUCTION` (`reference` = id do `ProductionEntry`, `createdBy`). Clique duplo não soma duas vezes (claim por `producedQty: null`). `DELETE` desfaz (movimento `PRODUCTION` negativo). Prato já produzido não sai da agenda (409).
+- **Site** `GET /api/agenda-cozinha` (público): próximos 7 dias, só prato e dia — nunca quantidades, autor ou itens pulados; estoque só como `inStock` sim/não; produto inativo não aparece. Só produtos `SIMPLE` (combo não entra).
+- **Site** (`MenuClient.tsx`): aba "Agenda da cozinha" (só aparece se houver algum dia lançado; link direto `/cardapio#agenda`), um bloco por dia **lançado** (dia vazio não aparece; folga aparece com o motivo). No cardápio, produto esgotado mostra "Esgotado · Volta hoje/amanhã/sexta, 26/12" com o próximo dia da agenda; sem dia na agenda continua "Indisponível". `doneIds` = já produzido no dia (sem quantidade), para não prometer "volta hoje" do que já saiu e esgotou.
+- Teste: `scripts/test-agenda-producao.ts` (roda dentro do `e2e-security.sh`).
+
 ## Acessos e infraestrutura de produção
 
 > **Nenhuma senha, token ou chave é registrada aqui** (este arquivo vai para o Git). Valores ficam no Coolify (variáveis do app), no gerenciador de senhas do dono e nos arquivos de backup protegidos do servidor. Se perder um segredo, gere outro e troque.
