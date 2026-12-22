@@ -305,7 +305,9 @@ Ao entrar um pedido, o cliente recebe uma mensagem pelo número da Banguelas na 
 
 ---
 
-## Agenda de produção (2026-12-22, em produção)
+## Agenda de produção (2026-12-22, em produção — commit `0978303`)
+
+- **Deploy** 2026-12-22 (backup `pre-deploy-20261222-1956.dump`); tabelas criadas pelo `db push` do deploy. A agenda começou vazia: a aba do site só aparece quando a equipe lançar a rotina em "Rotina da semana". Pedido de cliente; encomenda/reserva antecipada ficou para depois (decisão do dono).
 Pedido de cliente: saber em que dia cada prato é preparado. **Não confundir** com `/admin/producao` (kanban dos pedidos).
 - **Modelos** (aditivos, o `db push` do deploy aplica sem perda): `ProductionRoutine` (unidade + produto + `weekday` 0=dom…6=sáb), `ProductionEntry` (ajuste de uma data: `extra` = só nesse dia, `skipped` = prato da rotina que não sai nesse dia, `producedQty/At/By`), `ProductionDayOff` (folga, `reason` aparece no site). Datas `@db.Date` em "AAAA-MM-DD" no fuso de São Paulo (`src/lib/production.ts`: `todaySP`, `buildAgenda`, `publicAgenda`).
 - **Painel** `/admin/agenda-producao`: "Próximos dias" (qualquer staff: incluir/tirar prato numa data, folga, **Produzido**) e "Rotina da semana" (só ADMIN/SUPER_ADMIN; `PUT /api/producao/rotina`).
