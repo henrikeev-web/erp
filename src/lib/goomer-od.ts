@@ -103,9 +103,13 @@ export async function fetchOrder(orderId: string): Promise<OdOrder> {
   return json as OdOrder;
 }
 
+const ACK_BATCH = 50;
 export async function acknowledge(events: OdEvent[]) {
-  if (!events.length) return;
-  await api("POST", "/v1/events/acknowledgment", events.map((e) => ({ id: e.eventId, orderId: e.orderId, eventType: e.eventType })));
+  // Em lotes: com uma fila de ~1.400 eventos o Goomer recusou a confirmação única (HTTP 400) e a fila nunca
+  // mais esvaziou (26/11 → 22/12); lotes de 50 são aceitos (202).
+  for (let i = 0; i < events.length; i += ACK_BATCH) {
+    await api("POST", "/v1/events/acknowledgment", events.slice(i, i + ACK_BATCH).map((e) => ({ id: e.eventId, orderId: e.orderId, eventType: e.eventType })));
+  }
 }
 
 // ── Gravação no ERP ─────────────────────────────────────────────────────────
