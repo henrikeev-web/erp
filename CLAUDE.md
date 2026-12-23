@@ -316,6 +316,14 @@ Pedido de cliente: saber em que dia cada prato é preparado. **Não confundir** 
 - **Site** (`MenuClient.tsx`): aba "Agenda da cozinha" (só aparece se houver algum dia lançado; link direto `/cardapio#agenda`), um bloco por dia **lançado** (dia vazio não aparece; folga aparece com o motivo). No cardápio, produto esgotado mostra "Esgotado · Volta hoje/amanhã/sexta, 26/12" com o próximo dia da agenda; sem dia na agenda continua "Indisponível". `doneIds` = já produzido no dia (sem quantidade), para não prometer "volta hoje" do que já saiu e esgotou.
 - Teste: `scripts/test-agenda-producao.ts` (roda dentro do `e2e-security.sh`).
 
+## Tela de erro, log de erros do navegador e upload de banner (2026-12-23)
+
+Cliente relatou **tela branca** ao enviar imagem de banner (Windows + Chrome). Na produção as imagens chegavam ao servidor, mas nenhum slide era salvo e o servidor não registrava erro: a falha era no navegador e o painel não tinha tela de erro. Não foi reproduzida em teste (Chromium); a causa exata virá do log novo.
+
+- **Tela de erro** no lugar da tela branca: `src/app/admin/(protected)/error.tsx` (página do painel, menu continua), `src/app/admin/error.tsx` (layout do painel) e `src/app/global-error.tsx` (layout raiz, estilo inline). Componente `src/components/ErrorScreen.tsx`: mostra a mensagem do erro, "Tentar de novo" (`retry`, Next 16) e "Recarregar página".
+- **Log de erros do navegador**: `reportClientError()` (`src/lib/report-client-error.ts`, máx. 10 por carga de página, sem repetir) → `POST /api/erros-navegador` (público de propósito; 30/10 min por IP, corpo ≤ 16 KB, texto sem quebras de linha, nada no banco) → linha `[erro-navegador] {json}` no log do app com tipo, mensagem, contexto, página, usuário, navegador, IP e pilha. Ver: `docker logs <container do app> 2>&1 | grep erro-navegador` (o log some a cada deploy). `ClientErrorLogger` (montado no layout do painel) relata erros soltos e promessas sem tratamento (inclui método/URL/status de falhas do axios).
+- **Upload de banner**: o navegador confere formato (JPG/PNG/WEBP) e tamanho (**até 10 MB**), reduz para cobrir 1400×480 / 800×600 e converte para **WebP** antes de enviar (`src/lib/image-prepare.ts`: `prepareImage`, `friendlyError`); o servidor continua recortando com sharp (agora com `.rotate()` pelo EXIF). Toda ação da seção de banner mostra mensagem clara (aviso vermelho) e registra a falha no log. Acima de 10 MB o Next corta o corpo da requisição (limite do proxy): a rota responde 413 com mensagem em vez de "Erro ao processar imagem". O upload de **produto** (`/api/upload`) ainda não tem a compressão no navegador.
+
 ## Acessos e infraestrutura de produção
 
 > **Nenhuma senha, token ou chave é registrada aqui** (este arquivo vai para o Git). Valores ficam no Coolify (variáveis do app), no gerenciador de senhas do dono e nos arquivos de backup protegidos do servidor. Se perder um segredo, gere outro e troque.

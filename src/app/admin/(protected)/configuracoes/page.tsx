@@ -9,6 +9,10 @@ import PagamentoOnlineCard from "@/components/admin/PagamentoOnlineCard";
 import UsuariosCard from "@/components/admin/UsuariosCard";
 import ImpressaoCard from "@/components/admin/ImpressaoCard";
 import MensagemAutomaticaCard from "@/components/admin/MensagemAutomaticaCard";
+import { prepareImage, friendlyError, ACCEPT_ATTR } from "@/lib/image-prepare";
+import { reportClientError } from "@/lib/report-client-error";
+
+const BANNER_SIZE = { desktop: { width: 1400, height: 480 }, mobile: { width: 800, height: 600 } } as const;
 
 interface Brand {
   id: string; name: string; slug: string; logoUrl: string | null; primaryColor: string;
@@ -51,6 +55,7 @@ export default function ConfiguracoesPage() {
   const [uploadingMobile, setUploadingMobile] = useState(false);
   const [uploadingDesktopFor, setUploadingDesktopFor] = useState<string | null>(null);
   const [uploadingMobileFor, setUploadingMobileFor] = useState<string | null>(null);
+  const [bannerError, setBannerError] = useState<string | null>(null);
   const desktopInputRef = useRef<HTMLInputElement>(null);
   const mobileInputRef = useRef<HTMLInputElement>(null);
 
@@ -84,60 +89,83 @@ export default function ConfiguracoesPage() {
     }
   }
 
+  /** Reduz e converte para WebP no navegador e só então envia (o servidor faz o recorte final). */
   async function uploadImage(file: File, type: "desktop" | "mobile"): Promise<string> {
+    const prepared = await prepareImage(file, BANNER_SIZE[type]);
     const fd = new FormData();
-    fd.append("file", file);
+    fd.append("file", prepared);
     const { data } = await axios.post(`/api/upload-banner?type=${type}`, fd);
+    if (typeof data?.url !== "string") throw new Error("Resposta inesperada do servidor ao enviar a imagem");
     return data.url;
   }
 
-  async function handleNewDesktop(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingDesktop(true);
-    try {
-      const url = await uploadImage(file, "desktop");
-      setNewSlide(s => ({ ...s, desktopImageUrl: url }));
-    } finally {
-      setUploadingDesktop(false);
-    }
+  /** Mostra a mensagem na seção do banner e registra a falha no log do servidor. */
+  function bannerFail(err: unknown, fallback: string, context: string) {
+    const msg = friendlyError(err, fallback);
+    setBannerError(msg);
+    reportClientError("action", err instanceof Error ? err : msg, `banner: ${context} — ${msg}`);
   }
 
-  async function handleNewMobile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+  async function handleNewImage(e: React.ChangeEvent<HTMLInputElement>, type: "desktop" | "mobile") {
+    const input = e.target;
+    const file = input.files?.[0];
+    input.value = ""; // permite escolher o mesmo arquivo de novo depois de um erro
     if (!file) return;
-    setUploadingMobile(true);
+    setBannerError(null);
+    const setUploading = type === "desktop" ? setUploadingDesktop : setUploadingMobile;
+    setUploading(true);
     try {
-      const url = await uploadImage(file, "mobile");
-      setNewSlide(s => ({ ...s, mobileImageUrl: url }));
+      const url = await uploadImage(file, type);
+      setNewSlide(s => (type === "desktop" ? { ...s, desktopImageUrl: url } : { ...s, mobileImageUrl: url }));
+    } catch (err) {
+      bannerFail(err, "Não foi possível enviar a imagem", `enviar ${type} (${file.type || "?"}, ${Math.round(file.size / 1024)} KB)`);
     } finally {
-      setUploadingMobile(false);
+      setUploading(false);
     }
   }
 
   async function saveNewSlide() {
     if (!newSlide.desktopImageUrl || !newSlide.mobileImageUrl) return;
-    const { data } = await axios.post("/api/banner-slides", {
-      ...newSlide,
-      linkUrl: newSlide.linkUrl || null,
-      order: slides.length,
-    });
-    setSlides(s => [...s, data]);
-    setNewSlide({ desktopImageUrl: "", mobileImageUrl: "", linkUrl: "", order: 0, active: true });
-    setAddingSlide(false);
+    setBannerError(null);
+    try {
+      const { data } = await axios.post("/api/banner-slides", {
+        ...newSlide,
+        linkUrl: newSlide.linkUrl || null,
+        order: slides.length,
+      });
+      setSlides(s => [...s, data]);
+      setNewSlide({ desktopImageUrl: "", mobileImageUrl: "", linkUrl: "", order: 0, active: true });
+      setAddingSlide(false);
+    } catch (err) {
+      bannerFail(err, "Não foi possível salvar o slide", "salvar slide");
+    }
   }
 
   async function deleteSlide(id: string) {
-    await axios.delete(`/api/banner-slides/${id}`);
-    setSlides(s => s.filter(sl => sl.id !== id));
+    setBannerError(null);
+    try {
+      await axios.delete(`/api/banner-slides/${id}`);
+      setSlides(s => s.filter(sl => sl.id !== id));
+    } catch (err) {
+      bannerFail(err, "Não foi possível excluir o slide", "excluir slide");
+    }
   }
 
   async function toggleSlideActive(slide: BannerSlide) {
-    const { data } = await axios.patch(`/api/banner-slides/${slide.id}`, { active: !slide.active });
-    setSlides(s => s.map(sl => sl.id === slide.id ? data : sl));
+    setBannerError(null);
+    try {
+      const { data } = await axios.patch(`/api/banner-slides/${slide.id}`, { active: !slide.active });
+      setSlides(s => s.map(sl => sl.id === slide.id ? data : sl));
+    } catch (err) {
+      bannerFail(err, "Não foi possível ativar/desativar o slide", "ativar/desativar slide");
+    }
   }
 
-  async function replaceImage(slideId: string, type: "desktop" | "mobile", file: File) {
+  async function replaceImage(slideId: string, type: "desktop" | "mobile", input: HTMLInputElement) {
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    setBannerError(null);
     if (type === "desktop") setUploadingDesktopFor(slideId);
     else setUploadingMobileFor(slideId);
     try {
@@ -145,6 +173,8 @@ export default function ConfiguracoesPage() {
       const field = type === "desktop" ? "desktopImageUrl" : "mobileImageUrl";
       const { data } = await axios.patch(`/api/banner-slides/${slideId}`, { [field]: url });
       setSlides(s => s.map(sl => sl.id === slideId ? data : sl));
+    } catch (err) {
+      bannerFail(err, "Não foi possível trocar a imagem", `trocar ${type} (${file.type || "?"}, ${Math.round(file.size / 1024)} KB)`);
     } finally {
       if (type === "desktop") setUploadingDesktopFor(null);
       else setUploadingMobileFor(null);
@@ -152,8 +182,13 @@ export default function ConfiguracoesPage() {
   }
 
   async function updateSlideLink(slideId: string, linkUrl: string) {
-    const { data } = await axios.patch(`/api/banner-slides/${slideId}`, { linkUrl: linkUrl || null });
-    setSlides(s => s.map(sl => sl.id === slideId ? data : sl));
+    setBannerError(null);
+    try {
+      const { data } = await axios.patch(`/api/banner-slides/${slideId}`, { linkUrl: linkUrl || null });
+      setSlides(s => s.map(sl => sl.id === slideId ? data : sl));
+    } catch (err) {
+      bannerFail(err, "Não foi possível salvar o link", "salvar link");
+    }
   }
 
   function moveCat(idx: number, dir: -1 | 1) {
@@ -261,6 +296,17 @@ export default function ConfiguracoesPage() {
           </div>
         </div>
 
+        <p className="text-xs text-zinc-400">JPG, PNG ou WEBP de até 10 MB. A imagem é reduzida e convertida para WebP antes do envio.</p>
+
+        {bannerError && (
+          <div role="alert" className="flex items-start gap-2 bg-red-50 border border-red-100 text-red-700 text-sm rounded-xl px-3 py-2.5">
+            <span className="flex-1">{bannerError}</span>
+            <button onClick={() => setBannerError(null)} className="text-red-400 hover:text-red-600" aria-label="Fechar aviso">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {/* Lista de slides */}
         <div className="space-y-3">
           {slides.length === 0 && !addingSlide && (
@@ -298,7 +344,7 @@ export default function ConfiguracoesPage() {
                       </span>
                     </div>
                   </div>
-                  <input type="file" accept="image/*" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) replaceImage(slide.id, "desktop", f); }} />
+                  <input type="file" accept={ACCEPT_ATTR} className="sr-only" onChange={(e) => replaceImage(slide.id, "desktop", e.target)} />
                 </label>
 
                 <label className="cursor-pointer group">
@@ -311,7 +357,7 @@ export default function ConfiguracoesPage() {
                       </span>
                     </div>
                   </div>
-                  <input type="file" accept="image/*" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) replaceImage(slide.id, "mobile", f); }} />
+                  <input type="file" accept={ACCEPT_ATTR} className="sr-only" onChange={(e) => replaceImage(slide.id, "mobile", e.target)} />
                 </label>
               </div>
 
@@ -348,7 +394,7 @@ export default function ConfiguracoesPage() {
                       <div className="rounded-xl border-2 border-dashed border-zinc-200 bg-white hover:border-orange-300 transition-colors flex items-center justify-center text-zinc-400 text-xs" style={{ aspectRatio: "1400/480" }}>
                         {uploadingDesktop ? <RefreshCw className="w-4 h-4 animate-spin" /> : <><Plus className="w-4 h-4 mr-1" /> Selecionar</>}
                       </div>
-                      <input ref={desktopInputRef} type="file" accept="image/*" className="sr-only" onChange={handleNewDesktop} />
+                      <input ref={desktopInputRef} type="file" accept={ACCEPT_ATTR} className="sr-only" onChange={(e) => handleNewImage(e, "desktop")} />
                     </label>
                   )}
                 </div>
@@ -367,7 +413,7 @@ export default function ConfiguracoesPage() {
                       <div className="rounded-xl border-2 border-dashed border-zinc-200 bg-white hover:border-orange-300 transition-colors flex items-center justify-center text-zinc-400 text-xs" style={{ aspectRatio: "800/600" }}>
                         {uploadingMobile ? <RefreshCw className="w-4 h-4 animate-spin" /> : <><Plus className="w-4 h-4 mr-1" /> Selecionar</>}
                       </div>
-                      <input ref={mobileInputRef} type="file" accept="image/*" className="sr-only" onChange={handleNewMobile} />
+                      <input ref={mobileInputRef} type="file" accept={ACCEPT_ATTR} className="sr-only" onChange={(e) => handleNewImage(e, "mobile")} />
                     </label>
                   )}
                 </div>

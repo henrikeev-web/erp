@@ -5,6 +5,7 @@ import AdminSidebar from "@/components/admin/AdminSidebar";
 import { getCurrentUnit } from "@/lib/unit";
 import AnnouncementsHost from "@/components/admin/AnnouncementsHost";
 import ContaClient from "@/components/admin/ContaClient";
+import ClientErrorLogger from "@/components/admin/ClientErrorLogger";
 
 const STAFF_ROLES = ["SUPER_ADMIN", "ADMIN", "STAFF"];
 
@@ -24,6 +25,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   if (user.mustChangePassword) {
     return (
       <div className="min-h-screen bg-zinc-50">
+        <ClientErrorLogger />
         <ContaClient name={user.name ?? null} email={user.email ?? null} forced />
       </div>
     );
@@ -31,6 +33,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
   return (
     <div className="flex h-screen bg-zinc-50 overflow-hidden">
+      <ClientErrorLogger />
       <AdminSidebar user={session.user} unitType={unit.type} />
       {unit.type === "FRANCHISE" && <AnnouncementsHost />}
       <main className="flex-1 min-w-0 overflow-y-auto lg:ml-0">
