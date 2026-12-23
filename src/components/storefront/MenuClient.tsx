@@ -254,6 +254,10 @@ export default function MenuClient({ brand, bannerSlides, categories, products, 
   return (
     <>
       <style>{`
+        /* Banner: mesma proporção das imagens pedidas no painel (1400×480 e 800×600), para nada ser cortado.
+           O ponto de troca (640px) é o mesmo do <source media> do <picture>. */
+        .bgl-banner{aspect-ratio:1400/480}
+        @media (max-width:640px){.bgl-banner{aspect-ratio:800/600}}
         @keyframes bgl-float{0%,100%{transform:translateY(0) rotate(0deg)}50%{transform:translateY(-16px) rotate(5deg)}}
         @keyframes bgl-pop{0%{opacity:0;transform:translateY(22px) scale(.96)}100%{opacity:1;transform:none}}
         @keyframes bgl-slide{0%{transform:translateX(105%)}100%{transform:translateX(0)}}
@@ -403,7 +407,8 @@ export default function MenuClient({ brand, bannerSlides, categories, products, 
         <section style={{ maxWidth: 1180, margin: "18px auto 0", padding: "0 20px" }}>
           {activeSlides.length > 0 ? (
             <div
-              style={{ position: "relative", overflow: "hidden", borderRadius: 30, boxShadow: "0 16px 34px rgba(74,53,38,.12)", height: "clamp(200px,26vw,308px)" }}
+              className="bgl-banner"
+              style={{ position: "relative", overflow: "hidden", borderRadius: 30, boxShadow: "0 16px 34px rgba(74,53,38,.12)" }}
               onMouseEnter={() => setSlidePaused(true)}
               onMouseLeave={() => setSlidePaused(false)}
               onTouchStart={(e) => { touchStartX.current = e.touches[0].clientX; }}
