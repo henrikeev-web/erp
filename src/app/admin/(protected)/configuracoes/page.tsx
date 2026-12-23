@@ -296,6 +296,10 @@ export default function ConfiguracoesPage() {
           </div>
         </div>
 
+        {/* Os campos de arquivo (sr-only = position:absolute) ficam dentro de <label className="relative">.
+            Sem o "relative" eles se posicionavam em relação à página inteira: quando a janela "Abrir" fechava,
+            o Chrome devolvia o foco ao campo e rolava a janela até ele, empurrando o painel para fora da tela
+            (a "tela branca" relatada em 2026-12-23). */}
         <p className="text-xs text-zinc-400">JPG, PNG ou WEBP de até 10 MB. A imagem é reduzida e convertida para WebP antes do envio.</p>
 
         {bannerError && (
@@ -334,7 +338,7 @@ export default function ConfiguracoesPage() {
 
               {/* Imagens */}
               <div className="grid grid-cols-2 gap-3">
-                <label className="cursor-pointer group">
+                <label className="relative block cursor-pointer group">
                   <div className="text-xs font-medium text-zinc-500 mb-1.5 flex items-center gap-1.5"><Monitor className="w-3 h-3" /> Desktop</div>
                   <div className="relative rounded-xl overflow-hidden bg-zinc-50 border border-zinc-100" style={{ aspectRatio: "1400/480" }}>
                     <img src={slide.desktopImageUrl} alt="" className="w-full h-full object-cover" />
@@ -347,7 +351,7 @@ export default function ConfiguracoesPage() {
                   <input type="file" accept={ACCEPT_ATTR} className="sr-only" onChange={(e) => replaceImage(slide.id, "desktop", e.target)} />
                 </label>
 
-                <label className="cursor-pointer group">
+                <label className="relative block cursor-pointer group">
                   <div className="text-xs font-medium text-zinc-500 mb-1.5 flex items-center gap-1.5"><Smartphone className="w-3 h-3" /> Mobile</div>
                   <div className="relative rounded-xl overflow-hidden bg-zinc-50 border border-zinc-100" style={{ aspectRatio: "800/600" }}>
                     <img src={slide.mobileImageUrl} alt="" className="w-full h-full object-cover" />
@@ -390,7 +394,7 @@ export default function ConfiguracoesPage() {
                       </button>
                     </div>
                   ) : (
-                    <label className="cursor-pointer">
+                    <label className="relative block cursor-pointer">
                       <div className="rounded-xl border-2 border-dashed border-zinc-200 bg-white hover:border-orange-300 transition-colors flex items-center justify-center text-zinc-400 text-xs" style={{ aspectRatio: "1400/480" }}>
                         {uploadingDesktop ? <RefreshCw className="w-4 h-4 animate-spin" /> : <><Plus className="w-4 h-4 mr-1" /> Selecionar</>}
                       </div>
@@ -409,7 +413,7 @@ export default function ConfiguracoesPage() {
                       </button>
                     </div>
                   ) : (
-                    <label className="cursor-pointer">
+                    <label className="relative block cursor-pointer">
                       <div className="rounded-xl border-2 border-dashed border-zinc-200 bg-white hover:border-orange-300 transition-colors flex items-center justify-center text-zinc-400 text-xs" style={{ aspectRatio: "800/600" }}>
                         {uploadingMobile ? <RefreshCw className="w-4 h-4 animate-spin" /> : <><Plus className="w-4 h-4 mr-1" /> Selecionar</>}
                       </div>
