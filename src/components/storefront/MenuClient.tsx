@@ -8,6 +8,7 @@ import { formatCurrency, ageLabel } from "@/lib/utils";
 import CartDrawer from "./CartDrawer";
 import CheckoutModal from "./CheckoutModal";
 import ComboBuilder from "@/components/ComboBuilder";
+import UnitPicker from "./UnitPicker";
 import type { PublicCombo } from "@/lib/combo-data";
 
 interface BannerSlide {
@@ -282,6 +283,9 @@ export default function MenuClient({ brand, bannerSlides, categories, products, 
       `}</style>
 
       <div style={{ minHeight: "100vh", fontFamily: "'Poppins',sans-serif", color: "#4A3526" }}>
+
+        {/* pop-up de unidades + "Comprando em X · Trocar" (só com 2+ unidades no site) */}
+        <UnitPicker />
 
         {pricingTier === "RESELLER" && (
           <div style={{ background: "#4A3526", color: "#FAD200", textAlign: "center", fontSize: 13, fontWeight: 600, padding: "7px 12px" }}>

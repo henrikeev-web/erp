@@ -17,8 +17,12 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
   // Painel só para staff, e só na própria unidade (SUPER_ADMIN, da matriz, acessa qualquer uma).
   // Cliente logado ou usuário de outra franquia não passa daqui.
-  if (!user || !unit || !STAFF_ROLES.includes(user.role) || (user.role !== "SUPER_ADMIN" && user.unitId !== unit.id)) {
+  if (!user || !unit || !STAFF_ROLES.includes(user.role)) {
     redirect("/admin/login");
+  }
+  // Staff de outra unidade: leva ao painel da unidade dele (login único pelo link padrão)
+  if (user.role !== "SUPER_ADMIN" && user.unitId !== unit.id) {
+    redirect("/admin/entrar");
   }
 
   // Senha provisória: só a tela de troca de senha, sem menu nem páginas do painel

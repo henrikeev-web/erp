@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Modal, errMsg, selectCls } from "@/components/admin/financeiro/shared";
 
 interface Franchise {
-  id: string; name: string; slug: string; city: string | null; state: string | null; active: boolean; link: string;
+  id: string; name: string; slug: string; city: string | null; state: string | null; active: boolean; listed: boolean; link: string;
   franchisee: { id: string; name: string; phone: string; email: string | null } | null;
   counts: { users: number; orders: number; products: number };
 }
@@ -60,7 +60,7 @@ export default function FranquiasClient() {
                   <td className="px-4 py-3 text-zinc-600">{f.franchisee?.name ?? "—"}</td>
                   <td className="px-4 py-3 text-right">{f.counts.users}</td>
                   <td className="px-4 py-3 text-right">{f.counts.orders}</td>
-                  <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${f.active ? "bg-emerald-50 text-emerald-700" : "bg-zinc-100 text-zinc-500"}`}>{f.active ? "Ativa" : "Inativa"}</span></td>
+                  <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${f.active ? "bg-emerald-50 text-emerald-700" : "bg-zinc-100 text-zinc-500"}`}>{f.active ? "Ativa" : "Inativa"}</span>{f.active && f.listed && <span className="ml-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-orange-50 text-orange-700">No site</span>}</td>
                   <td className="px-4 py-3 text-right"><Button size="sm" variant="outline" onClick={() => setManaging(f.id)}>Gerenciar</Button></td>
                 </tr>
               ))}
@@ -259,6 +259,15 @@ function ManageModal({ id, onClose }: { id: string; onClose: () => void }) {
         </div>
       </div>
       <p className="text-xs text-zinc-500">{d._count.products} produtos · {d._count.orders} pedidos · {d._count.customers} clientes · franqueado: {d.franchiseeCustomer?.name ?? "—"} {d.franchiseeCustomer?.phone ? `(${d.franchiseeCustomer.phone})` : ""}</p>
+
+      <label className="flex items-start gap-3 rounded-xl border border-zinc-200 px-3 py-2.5 cursor-pointer">
+        <input type="checkbox" className="mt-0.5 h-4 w-4 accent-orange-600" checked={!!d.listed}
+          onChange={(e) => { const on = e.target.checked; if (!on || window.confirm(`Mostrar "${d.name}" no site? Ela passa a aparecer na lista "De onde você está pedindo?" do cardápio para todos os clientes.`)) run(async () => { await axios.patch(`/api/franquias/${id}`, { listed: on }); }); }} />
+        <span className="text-sm">
+          <span className="font-medium text-zinc-800">Aparece no site</span>
+          <span className="block text-xs text-zinc-500">Ligado, a unidade entra na lista de unidades do cardápio. Desligado, ela continua funcionando pelo link próprio (para configurar e testar antes de abrir as vendas).</span>
+        </span>
+      </label>
 
       <div>
         <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wide mb-2">Usuários</p>

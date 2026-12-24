@@ -67,6 +67,9 @@ model Unit {
   city      String?
   state     String?
   active    Boolean  @default(true)
+  // "Aparece no site": a franquia entra na lista de unidades do pop-up do cardápio. Nasce escondida (dá para
+  // configurar antes de abrir as vendas); a matriz aparece sempre. O link próprio funciona mesmo escondida.
+  listed    Boolean  @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

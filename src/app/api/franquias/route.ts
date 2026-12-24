@@ -20,7 +20,7 @@ export async function GET() {
     },
   });
   return NextResponse.json(units.map((u: any) => ({
-    id: u.id, name: u.name, slug: u.slug, city: u.city, state: u.state, active: u.active, createdAt: u.createdAt,
+    id: u.id, name: u.name, slug: u.slug, city: u.city, state: u.state, active: u.active, listed: u.listed, createdAt: u.createdAt,
     link: franchiseLink(u.slug), franchisee: u.franchiseeCustomer, counts: u._count,
   })));
 }

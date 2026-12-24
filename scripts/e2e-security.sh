@@ -7,7 +7,7 @@ DB=erp_sec_test; PORT=3998; B=http://localhost:$PORT; J=$(mktemp); FAILS=0
 export DATABASE_URL=postgresql://postgres:dev@localhost:5433/$DB
 psql_() { docker exec erp-dev-db psql -U postgres -d "$1" -tAq -c "$2"; }
 ok(){ if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 (got '$2' want '$3')"; FAILS=$((FAILS+1)); fi; }
-cleanup(){ for P in $PORT 3997; do kill $(ss -ltnp | grep ":$P" | grep -o 'pid=[0-9]*' | cut -d= -f2) 2>/dev/null; done; psql_ postgres "drop database if exists $DB" >/dev/null 2>&1; rm -f "$J" certs/SENTINELA.txt public/uploads/products/{legit,shared}.webp; }
+cleanup(){ for P in $PORT 3997 3996; do kill $(ss -ltnp | grep ":$P" | grep -o 'pid=[0-9]*' | cut -d= -f2) 2>/dev/null; done; psql_ postgres "drop database if exists $DB" >/dev/null 2>&1; rm -f "$J" certs/SENTINELA.txt public/uploads/products/{legit,shared}.webp; }
 trap cleanup EXIT
 psql_ postgres "drop database if exists $DB" >/dev/null; psql_ postgres "create database $DB" >/dev/null
 # banco novo e vazio: `db push` simples basta (sem --accept-data-loss)
@@ -216,5 +216,51 @@ ok "Host forjado cai no AUTH_HOST" "$(loc -H 'Host: evil.com' -H 'X-Forwarded-Pr
 ok "finish devolve à unidade de origem (franquia)" "$(loc -H 'Host: cardapio.banguelas.com.br' -H 'X-Forwarded-Proto: https' -H 'Cookie: bg_login=%7B%22unit%22%3A%22ribeirao%22%2C%22returnTo%22%3A%22%2Fminha-conta%22%7D' $G/finish)" "https://ribeirao.banguelas.com.br/minha-conta/login?erro=google"
 ok "finish matriz" "$(loc -H 'Host: cardapio.banguelas.com.br' -H 'X-Forwarded-Proto: https' $G/finish)" "https://cardapio.banguelas.com.br/minha-conta/login?erro=google"
 ok "cookie do login Google é Secure em produção" "$(curl -s -o /dev/null -D - -H 'Host: cardapio.banguelas.com.br' -H 'X-Forwarded-Proto: https' "$G/start" | grep -i '^set-cookie: bg_login' | grep -ci 'secure')" 1
+
+echo "== cardápio: pop-up de unidades (Chromium, desktop e celular)"
+BRAND=$(psql_ $DB "select \"brandId\" from \"Unit\" where slug='matriz'")
+psql_ $DB "insert into \"Unit\"(id,\"brandId\",type,name,slug,city,state,active,\"updatedAt\") values ('u-fr','$BRAND','FRANCHISE','Banguelas Ribeirão','ribeirao','Ribeirão Preto','SP',true,now())"
+ok "franquia nova nasce fora do site" "$(psql_ $DB "select listed from \"Unit\" where id='u-fr'")" f
+for PH in single multi; do
+  [ $PH = multi ] && psql_ $DB "update \"Unit\" set listed=true where id='u-fr'"
+  docker run --rm --ipc=host --network host -v "$PWD":/work:ro -w /work -e BASE=$B -e PHASE=$PH mcr.microsoft.com/playwright:v1.60.0-noble npx tsx scripts/test-seletor-unidade-ui.ts 2>&1 | grep -E "^(ok|FAIL)|tudo ok|FALHA" | sed "s/^/   [$PH] /"; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+done
+psql_ $DB "update \"Unit\" set active=false where id='u-fr'"
+ok "franquia desativada sai da lista do site" "$(curl -s $B/api/unidades | grep -c ribeirao)" 0
+psql_ $DB "update \"Unit\" set active=true where id='u-fr'"
+
+echo "== login único do painel: cada usuário cai na própria unidade"
+FH=$(node -e "console.log(require('bcryptjs').hashSync('Franquia-123456',10))")
+psql_ $DB "insert into \"User\"(id,\"unitId\",name,email,\"passwordHash\",role,active,\"sessionVersion\",\"createdAt\",\"updatedAt\") values ('u-fra','u-fr','Ana Fr','ana.fr@x.com','$FH','ADMIN',true,0,now(),now())"
+RS="--resolve localhost:$PORT:127.0.0.1 --resolve ribeirao.localhost:$PORT:127.0.0.1"; FR=http://ribeirao.localhost:$PORT
+ulogin(){ : > $3; T=$(curl -s $RS -c $3 "$1/api/auth/csrf" | python3 -I -c "import json,sys;print(json.load(sys.stdin)['csrfToken'])"); curl -s $RS -b $3 -c $3 -o /dev/null -X POST "$1/api/auth/callback/credentials" --data-urlencode "csrfToken=$T" --data-urlencode "email=$2" --data-urlencode "password=Franquia-123456" -d json=true; }
+uloc(){ curl -s $RS -b $1 -o /dev/null -w '%{redirect_url}' "$2"; }
+UJ1=$(mktemp); UJ2=$(mktemp)
+ulogin $B ana.fr@x.com $UJ1
+ok "franqueado no link padrão é levado à franquia (sem sessão compartilhada: login lá)" "$(uloc $UJ1 $B/admin/entrar)" "$FR/admin/login?unidade=Banguelas%20Ribeir%C3%A3o"
+ok "franqueado abrindo o painel da matriz não entra em loop: vai ao /admin/entrar" "$(uloc $UJ1 $B/admin/pedidos)" "$B/admin/entrar"
+ok "franqueado não lê pedidos da matriz (API)" "$(curl -s $RS -b $UJ1 -o /dev/null -w '%{http_code}' $B/api/pedidos)" 403
+ulogin $FR ana.fr@x.com $UJ2
+ok "franqueado no link da franquia fica no painel dela" "$(uloc $UJ2 $FR/admin/entrar)" "$FR/admin"
+ok "painel da franquia abre" "$(curl -s $RS -b $UJ2 -o /dev/null -w '%{http_code}' $FR/admin)" 200
+ok "sem login: /admin/entrar pede login" "$(uloc /dev/null $B/admin/entrar)" "$B/admin/login"
+ok "?unidade= da tela de login não injeta HTML" "$(curl -s $RS "$B/admin/login?unidade=%3Cscript%3Ealert(1)%3C/script%3E" | grep -c '<script>alert(1)')" 0
+psql_ $DB "update \"Unit\" set active=false where id='u-fr'"
+sleep 61  # cache de unidades (60 s)
+ok "franquia desativada: login único avisa em vez de redirecionar" "$(uloc $UJ1 $B/admin/entrar)" "$B/admin/login?erro=unidade-inativa"
+psql_ $DB "update \"Unit\" set active=true where id='u-fr'"
+# produção simulada com sessão compartilhada entre subdomínios (COOKIE_DOMAIN): chega logado na franquia
+(env HOSTNAME=0.0.0.0 PORT=3996 NEXTAUTH_URL=https://cardapio.banguelas.com.br NEXTAUTH_SECRET=teste BASE_DOMAIN=banguelas.com.br AUTH_HOST=cardapio.banguelas.com.br COOKIE_DOMAIN=.banguelas.com.br nohup npx next start >/dev/null 2>&1 &)
+for i in $(seq 1 30); do curl -s -o /dev/null localhost:3996/api/unit && break; sleep 1; done
+PH=(-H 'Host: cardapio.banguelas.com.br' -H 'X-Forwarded-Proto: https')
+CK=$(curl -s "${PH[@]}" -D - -o $UJ1 localhost:3996/api/auth/csrf | grep -i '^set-cookie' | sed 's/^[Ss]et-[Cc]ookie: //; s/;.*//' | tr -d '\r' | paste -sd';')
+T=$(python3 -I -c "import json;print(json.load(open('$UJ1'))['csrfToken'])")
+TOK=$(curl -s "${PH[@]}" -H "Cookie: $CK" -D - -o /dev/null -X POST localhost:3996/api/auth/callback/credentials --data-urlencode "csrfToken=$T" --data-urlencode "email=ana.fr@x.com" --data-urlencode "password=Franquia-123456" -d json=true | grep -i '^set-cookie: __Secure-next-auth.session-token' | sed 's/^[Ss]et-[Cc]ookie: //; s/;.*//' | tr -d '\r')
+ok "produção: cookie da sessão vale para .banguelas.com.br" "$(curl -s "${PH[@]}" -H "Cookie: $CK" -D - -o /dev/null -X POST localhost:3996/api/auth/callback/credentials --data-urlencode "csrfToken=$T" --data-urlencode "email=ana.fr@x.com" --data-urlencode "password=Franquia-123456" -d json=true | grep -i '^set-cookie: __Secure-next-auth.session-token' | grep -ci 'domain=.banguelas.com.br')" 1
+ok "produção: link padrão leva direto ao painel da franquia" "$(curl -s "${PH[@]}" -H "Cookie: $TOK" -o /dev/null -D - localhost:3996/admin/entrar | grep -i '^location' | tr -d '\r' | sed 's/^[Ll]ocation: //')" "https://ribeirao.banguelas.com.br/admin"
+ok "produção: a mesma sessão abre o painel da franquia" "$(curl -s -H 'Host: ribeirao.banguelas.com.br' -H 'X-Forwarded-Proto: https' -H "Cookie: $TOK" -o /dev/null -w '%{http_code}' localhost:3996/admin)" 200
+ok "produção: e não abre pedidos da matriz" "$(curl -s "${PH[@]}" -H "Cookie: $TOK" -o /dev/null -w '%{http_code}' localhost:3996/api/pedidos)" 403
+ok "produção: Host forjado não vira destino" "$(curl -s -H 'Host: evil.com' -H 'X-Forwarded-Proto: https' -H "Cookie: $TOK" -o /dev/null -D - localhost:3996/admin/entrar | grep -i '^location' | tr -d '\r' | sed 's/^[Ll]ocation: //')" "https://ribeirao.banguelas.com.br/admin"
+rm -f $UJ1 $UJ2
 
 echo; [ $FAILS = 0 ] && echo "TUDO OK" || echo "$FAILS FALHA(S)"; exit $FAILS

@@ -137,7 +137,7 @@ async function main() {
       name: "Banguelas Ribeirão Preto", slug: "ribeirao", city: "Ribeirão Preto", state: "SP",
       franchisee: { name: "Carlos Franqueado", phone: "16999990001", email: "carlos@ribeirao.demo", document: undefined },
       users: [{ name: "Ana Gerente", email: "ana@ribeirao.demo", role: "ADMIN" }, { name: "Bruno Atendente", email: "bruno@ribeirao.demo", role: "STAFF" }],
-      copyCatalog: true,
+      copyCatalog: true, excludedProductIds: [], excludedCategoryIds: [],
     } as any);
     fr = await db.unit.findUnique({ where: { slug: "ribeirao" } });
   }

@@ -34,6 +34,7 @@ const patchSchema = z.object({
   city: z.string().trim().max(80).nullable().optional(),
   state: z.string().trim().toUpperCase().length(2).nullable().optional(),
   active: z.boolean().optional(),
+  listed: z.boolean().optional(), // "Aparece no site" (pop-up de unidades do cardápio)
 }); // o link (slug) NÃO muda: trocá-lo quebraria os acessos e favoritos da franquia
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

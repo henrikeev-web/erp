@@ -1,18 +1,26 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { signIn } from "next-auth/react";
-import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  // Vindo do login único (/admin/entrar): avisa em qual unidade a pessoa está entrando ou por que voltou
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const unidade = q.get("unidade")?.slice(0, 120);
+    if (unidade) setNotice(`Seu acesso é da unidade ${unidade}. Entre de novo para continuar.`);
+    else if (q.get("erro") === "unidade-inativa") setError("A sua unidade está desativada. Fale com a matriz.");
+    else if (q.get("erro") === "unidade") setError("Não foi possível abrir o painel da sua unidade. Fale com a matriz.");
+  }, []);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -29,7 +37,8 @@ export default function LoginPage() {
       setError(result.error === "RATE_LIMITED" ? "Muitas tentativas. Aguarde 15 minutos e tente de novo." : "E-mail ou senha incorretos");
       setLoading(false);
     } else {
-      router.push("/admin");
+      // O servidor decide a unidade do usuário e leva ao painel certo
+      window.location.assign("/admin/entrar");
     }
   }
 
@@ -70,6 +79,9 @@ export default function LoginPage() {
               />
             </div>
 
+            {notice && !error && (
+              <p className="text-sm text-orange-200 bg-orange-950/40 border border-orange-900 px-3 py-2 rounded-xl">{notice}</p>
+            )}
             {error && (
               <p className="text-sm text-red-400 bg-red-950/50 border border-red-900 px-3 py-2 rounded-xl">{error}</p>
             )}
