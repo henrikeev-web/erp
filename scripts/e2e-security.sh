@@ -153,7 +153,7 @@ ok "checkout: observação gigante recusada (422)" "$(curl -s -o /dev/null -w '%
 ok "checkout: quantidade absurda recusada (422)" "$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/checkout -H 'content-type: application/json' -H 'x-forwarded-for: 7.7.7.8' -d "{\"customer\":{\"name\":\"X Y\",\"phone\":\"17999990000\"},\"type\":\"PICKUP\",\"paymentMethod\":\"PIX\",\"items\":[{\"productId\":\"$PID2\",\"quantity\":999999}]}")" 422
 
 echo "== entrega: zona calculada no servidor pelo endereço"
-npx tsx scripts/test-delivery-zone.ts 2>&1 | grep -E "^(ok|FAIL)|tudo ok|FALHA" | sed 's/^/   /'; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+npx tsx scripts/test-delivery-zone.ts 2>&1 | grep -E "^(ok|FAIL)|tudo ok|FALHA|Error|code:|Invalid|→" | sed 's/^/   /'; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
 echo "== Goomer: baixa de estoque e casamento de nomes"
 npx tsx scripts/test-goomer-estoque.ts 2>&1 | grep -E "^(ok|FAIL)|tudo ok|FALHA" | sed 's/^/   /'; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
 ADDR_SP='"address":{"cep":"01001-000","street":"Praça da Sé","number":"1","neighborhood":"Centro","city":"São Paulo","state":"SP"}'
@@ -255,12 +255,20 @@ for i in $(seq 1 30); do curl -s -o /dev/null localhost:3996/api/unit && break; 
 PH=(-H 'Host: cardapio.banguelas.com.br' -H 'X-Forwarded-Proto: https')
 CK=$(curl -s "${PH[@]}" -D - -o $UJ1 localhost:3996/api/auth/csrf | grep -i '^set-cookie' | sed 's/^[Ss]et-[Cc]ookie: //; s/;.*//' | tr -d '\r' | paste -sd';')
 T=$(python3 -I -c "import json;print(json.load(open('$UJ1'))['csrfToken'])")
-TOK=$(curl -s "${PH[@]}" -H "Cookie: $CK" -D - -o /dev/null -X POST localhost:3996/api/auth/callback/credentials --data-urlencode "csrfToken=$T" --data-urlencode "email=ana.fr@x.com" --data-urlencode "password=Franquia-123456" -d json=true | grep -i '^set-cookie: __Secure-next-auth.session-token' | sed 's/^[Ss]et-[Cc]ookie: //; s/;.*//' | tr -d '\r')
-ok "produção: cookie da sessão vale para .banguelas.com.br" "$(curl -s "${PH[@]}" -H "Cookie: $CK" -D - -o /dev/null -X POST localhost:3996/api/auth/callback/credentials --data-urlencode "csrfToken=$T" --data-urlencode "email=ana.fr@x.com" --data-urlencode "password=Franquia-123456" -d json=true | grep -i '^set-cookie: __Secure-next-auth.session-token' | grep -ci 'domain=.banguelas.com.br')" 1
+TOK=$(curl -s "${PH[@]}" -H "Cookie: $CK" -D - -o /dev/null -X POST localhost:3996/api/auth/callback/credentials --data-urlencode "csrfToken=$T" --data-urlencode "email=ana.fr@x.com" --data-urlencode "password=Franquia-123456" -d json=true | grep -i '^set-cookie: __Secure-bgl.session-token' | sed 's/^[Ss]et-[Cc]ookie: //; s/;.*//' | tr -d '\r')
+ok "produção: cookie da sessão vale para .banguelas.com.br" "$(curl -s "${PH[@]}" -H "Cookie: $CK" -D - -o /dev/null -X POST localhost:3996/api/auth/callback/credentials --data-urlencode "csrfToken=$T" --data-urlencode "email=ana.fr@x.com" --data-urlencode "password=Franquia-123456" -d json=true | grep -i '^set-cookie: __Secure-bgl.session-token' | grep -ci 'domain=.banguelas.com.br')" 1
 ok "produção: link padrão leva direto ao painel da franquia" "$(curl -s "${PH[@]}" -H "Cookie: $TOK" -o /dev/null -D - localhost:3996/admin/entrar | grep -i '^location' | tr -d '\r' | sed 's/^[Ll]ocation: //')" "https://ribeirao.banguelas.com.br/admin"
 ok "produção: a mesma sessão abre o painel da franquia" "$(curl -s -H 'Host: ribeirao.banguelas.com.br' -H 'X-Forwarded-Proto: https' -H "Cookie: $TOK" -o /dev/null -w '%{http_code}' localhost:3996/admin)" 200
 ok "produção: e não abre pedidos da matriz" "$(curl -s "${PH[@]}" -H "Cookie: $TOK" -o /dev/null -w '%{http_code}' localhost:3996/api/pedidos)" 403
 ok "produção: Host forjado não vira destino" "$(curl -s -H 'Host: evil.com' -H 'X-Forwarded-Proto: https' -H "Cookie: $TOK" -o /dev/null -D - localhost:3996/admin/entrar | grep -i '^location' | tr -d '\r' | sed 's/^[Ll]ocation: //')" "https://ribeirao.banguelas.com.br/admin"
 rm -f $UJ1 $UJ2
+
+# sessão antiga (cookie só do host, servidor sem COOKIE_DOMAIN) não vale no servidor com COOKIE_DOMAIN: nome diferente
+CK7=$(curl -s "${PH[@]}" -D - -o $UJ1.c localhost:3997/api/auth/csrf | grep -i '^set-cookie' | sed 's/^[Ss]et-[Cc]ookie: //; s/;.*//' | tr -d '\r' | paste -sd';')
+T7=$(python3 -I -c "import json;print(json.load(open('$UJ1.c'))['csrfToken'])")
+OLD=$(curl -s "${PH[@]}" -H "Cookie: $CK7" -D - -o /dev/null -X POST localhost:3997/api/auth/callback/credentials --data-urlencode "csrfToken=$T7" --data-urlencode "email=ana.fr@x.com" --data-urlencode "password=Franquia-123456" -d json=true | grep -i '^set-cookie: __Secure-next-auth.session-token' | sed 's/^[Ss]et-[Cc]ookie: //; s/;.*//' | tr -d '\r')
+ok "sessão antiga existe no servidor sem COOKIE_DOMAIN" "$(curl -s "${PH[@]}" -H "Cookie: $OLD" localhost:3997/api/auth/session | grep -c '"user"')" 1
+ok "com COOKIE_DOMAIN o cookie antigo é ignorado (sem sessão fantasma)" "$(curl -s "${PH[@]}" -H "Cookie: $OLD" localhost:3996/api/auth/session | grep -c '"user"')" 0
+rm -f $UJ1.c
 
 echo; [ $FAILS = 0 ] && echo "TUDO OK" || echo "$FAILS FALHA(S)"; exit $FAILS

@@ -34,6 +34,18 @@ function loginGuard(accountKey: string, headers: Record<string, unknown> | undef
   };
 }
 
+// Nome PRÓPRIO para a sessão compartilhada entre subdomínios (COOKIE_DOMAIN). Se fosse o mesmo nome do cookie
+// padrão (só do host), quem já estava logado ficaria com dois cookies iguais: o "sair" apagaria só o novo e o antigo
+// manteria a pessoa logada. Com outro nome o cookie antigo é simplesmente ignorado (todos entram de novo uma vez).
+export const SHARED_SESSION_COOKIE = "__Secure-bgl.session-token";
+
+/** Nome do cookie de sessão em uso (mesma regra do next-auth), para quem precisa ler o token na mão. */
+export function sessionCookieName(): { name: string; secure: boolean } {
+  if (process.env.COOKIE_DOMAIN) return { name: SHARED_SESSION_COOKIE, secure: true };
+  const secure = (process.env.NEXTAUTH_URL ?? "").startsWith("https://");
+  return { name: secure ? "__Secure-next-auth.session-token" : "next-auth.session-token", secure };
+}
+
 export const authOptions: NextAuthOptions = {
   // Revogação é imediata (o callback `session` confere o banco); este prazo só limita um token esquecido por aí
   session: { strategy: "jwt", maxAge: 7 * 24 * 60 * 60 },
@@ -124,7 +136,7 @@ export const authOptions: NextAuthOptions = {
     ? {
         cookies: {
           sessionToken: {
-            name: "__Secure-next-auth.session-token",
+            name: SHARED_SESSION_COOKIE,
             options: { httpOnly: true, sameSite: "lax" as const, path: "/", secure: true, domain: process.env.COOKIE_DOMAIN },
           },
         },
